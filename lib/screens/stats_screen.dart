@@ -60,7 +60,7 @@ class StatsScreen extends StatelessWidget {
                       maxY: 3200,
                       barTouchData: BarTouchData(
                         touchTooltipData: BarTouchTooltipData(
-                          getTooltipItem: (group, _, rod, __) {
+                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
                             final date = MockData.calorieStats[group.x]['date'] as String;
                             final kcal = rod.toY.toInt();
                             return BarTooltipItem(

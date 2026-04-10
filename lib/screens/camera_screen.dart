@@ -3,8 +3,11 @@
 // Frame: "Camera" — independent screen frame
 // Layers: CameraView / ResultView / ManualView
 // ─────────────────────────────────────────────────────────────────────────────
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:camera/camera.dart';
+import 'package:image_picker/image_picker.dart';
 import '../data/mock_data.dart';
 import '../data/models.dart';
 import '../tokens/app_colors.dart';
@@ -25,6 +28,7 @@ class CameraScreen extends StatefulWidget {
 
 class _CameraScreenState extends State<CameraScreen> {
   _CameraMode _mode = _CameraMode.camera;
+  XFile? _imageFile;
 
   @override
   Widget build(BuildContext context) {
@@ -32,11 +36,18 @@ class _CameraScreenState extends State<CameraScreen> {
       backgroundColor: AppColors.dark,
       body: switch (_mode) {
         _CameraMode.camera => _CameraView(
-          onShutter: () => setState(() => _mode = _CameraMode.result),
+          onShutter: (file) => setState(() {
+            _imageFile = file;
+            _mode = _CameraMode.result;
+          }),
           onSwitchManual: () => setState(() => _mode = _CameraMode.manual),
         ),
         _CameraMode.result => _ResultView(
-          onBack: () => setState(() => _mode = _CameraMode.camera),
+          imageFile: _imageFile,
+          onBack: () => setState(() {
+            _mode = _CameraMode.camera;
+            _imageFile = null;
+          }),
         ),
         _CameraMode.manual => _ManualView(
           onSwitchCamera: () => setState(() => _mode = _CameraMode.camera),
@@ -49,26 +60,103 @@ class _CameraScreenState extends State<CameraScreen> {
 // ─────────────────────────────────────────────────────────────────────────────
 // CameraView
 // ─────────────────────────────────────────────────────────────────────────────
-class _CameraView extends StatelessWidget {
-  final VoidCallback onShutter;
+class _CameraView extends StatefulWidget {
+  final ValueChanged<XFile> onShutter;
   final VoidCallback onSwitchManual;
 
   const _CameraView({required this.onShutter, required this.onSwitchManual});
 
   @override
+  State<_CameraView> createState() => _CameraViewState();
+}
+
+class _CameraViewState extends State<_CameraView> {
+  CameraController? _controller;
+  bool _isCameraInitialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initCamera();
+  }
+
+  Future<void> _initCamera() async {
+    try {
+      final cameras = await availableCameras();
+      if (cameras.isEmpty) return;
+
+      final backCamera = cameras.firstWhere(
+        (c) => c.lensDirection == CameraLensDirection.back,
+        orElse: () => cameras.first,
+      );
+
+      _controller = CameraController(
+        backCamera,
+        ResolutionPreset.high,
+        enableAudio: false,
+      );
+
+      await _controller!.initialize();
+      if (mounted) {
+        setState(() {
+          _isCameraInitialized = true;
+        });
+      }
+    } catch (e) {
+      debugPrint('Camera init error: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _takePicture() async {
+    if (_controller == null || !_controller!.value.isInitialized) return;
+    if (_controller!.value.isTakingPicture) return;
+
+    try {
+      final XFile file = await _controller!.takePicture();
+      widget.onShutter(file);
+    } catch (e) {
+      debugPrint('Take picture error: $e');
+    }
+  }
+
+  Future<void> _pickGalleryImage() async {
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      if (image != null) {
+        widget.onShutter(image);
+      }
+    } catch (e) {
+      debugPrint('Gallery picker error: $e');
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        // Viewfinder background
-        Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [Color(0xFF2A2A2A), Color(0xFF1A1A1A), Color(0xFF2C2C2C)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+        // Camera Preview
+        if (_isCameraInitialized && _controller != null)
+          Positioned.fill(
+            child: CameraPreview(_controller!),
+          )
+        else
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF2A2A2A), Color(0xFF1A1A1A), Color(0xFF2C2C2C)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
             ),
           ),
-        ),
+        
         // Grid overlay
         Opacity(
           opacity: 0.08,
@@ -106,7 +194,13 @@ class _CameraView extends StatelessWidget {
                     ),
                   ),
                   GestureDetector(
-                    onTap: () => context.go('/'),
+                    onTap: () {
+                      if (context.canPop()) {
+                        context.pop();
+                      } else {
+                        context.go('/');
+                      }
+                    },
                     child: const Icon(
                       Icons.close,
                       color: Colors.white,
@@ -191,28 +285,31 @@ class _CameraView extends StatelessWidget {
               child: Column(
                 children: [
                   // Tab segment
-                  _TabSegment(active: '촬영', onSwitch: onSwitchManual),
+                  _TabSegment(active: '촬영', onSwitch: widget.onSwitchManual),
                   const SizedBox(height: AppSpacing.xxl),
                   // Shutter row
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.15),
-                          borderRadius: AppRadius.bLg,
-                        ),
-                        child: const Icon(
-                          Icons.image_outlined,
-                          color: Colors.white,
-                          size: 22,
+                      GestureDetector(
+                        onTap: _pickGalleryImage,
+                        child: Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            borderRadius: AppRadius.bLg,
+                          ),
+                          child: const Icon(
+                            Icons.image_outlined,
+                            color: Colors.white,
+                            size: 22,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 48),
                       GestureDetector(
-                        onTap: onShutter,
+                        onTap: _takePicture,
                         child: Container(
                           width: 72,
                           height: 72,
@@ -262,7 +359,8 @@ class _CameraView extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 class _ResultView extends StatefulWidget {
   final VoidCallback onBack;
-  const _ResultView({required this.onBack});
+  final XFile? imageFile;
+  const _ResultView({required this.onBack, this.imageFile});
 
   @override
   State<_ResultView> createState() => _ResultViewState();
@@ -287,17 +385,25 @@ class _ResultViewState extends State<_ResultView> {
             children: [
               Container(
                 height: 280,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
+                decoration: BoxDecoration(
+                  gradient: widget.imageFile == null ? const LinearGradient(
                     colors: [Color(0xFF3A3A3A), Color(0xFF1A1A1A)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.vertical(bottom: AppRadius.xxl),
+                  ) : null,
+                  image: widget.imageFile != null
+                      ? DecorationImage(
+                          image: FileImage(File(widget.imageFile!.path)),
+                          fit: BoxFit.cover,
+                        )
+                      : null,
+                  borderRadius: const BorderRadius.vertical(bottom: AppRadius.xxl),
                 ),
-                child: const Center(
-                  child: Text('🍳', style: TextStyle(fontSize: 64)),
-                ),
+                child: widget.imageFile == null
+                    ? const Center(
+                        child: Text('🍳', style: TextStyle(fontSize: 64)),
+                      )
+                    : null,
               ),
               Positioned(
                 top: MediaQuery.of(context).padding.top + AppSpacing.lg,
@@ -640,7 +746,13 @@ class _ManualViewState extends State<_ManualView> {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () => context.go('/'),
+                      onTap: () {
+                        if (context.canPop()) {
+                          context.pop();
+                        } else {
+                          context.go('/');
+                        }
+                      },
                       child: const Icon(
                         Icons.close,
                         color: Colors.white,
@@ -728,7 +840,7 @@ class _ManualViewState extends State<_ManualView> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 itemCount: MockData.quickCategories.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (_, i) {
                   final cat = MockData.quickCategories[i];
                   final active = _activeCategory == cat;
@@ -819,7 +931,7 @@ class _ManualViewState extends State<_ManualView> {
                       horizontal: AppSpacing.lg,
                     ),
                     itemCount: _filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, i) {
                       final food = _filtered[i];
                       final isSelected = _selectedFood?.id == food.id;
@@ -1108,7 +1220,7 @@ class _TabSegment extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.12),
+        color: Colors.white.withValues(alpha: 0.12),
         borderRadius: AppRadius.bFull,
       ),
       child: Row(

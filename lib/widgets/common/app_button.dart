@@ -76,9 +76,9 @@ class AppButton extends StatelessWidget {
             borderRadius: AppRadius.bFull,
             border:       border != null ? Border.all(color: border.color, width: border.width) : null,
             boxShadow: variant == ButtonVariant.primary
-                ? [BoxShadow(color: AppColors.primary.withOpacity(0.35), blurRadius: 18, offset: const Offset(0, 6))]
+                ? [BoxShadow(color: AppColors.primary.withValues(alpha: 0.35), blurRadius: 18, offset: const Offset(0, 6))]
                 : variant == ButtonVariant.secondary
-                ? [BoxShadow(color: Colors.black.withOpacity(0.20), blurRadius: 16, offset: const Offset(0, 4))]
+                ? [BoxShadow(color: Colors.black.withValues(alpha: 0.20), blurRadius: 16, offset: const Offset(0, 4))]
                 : null,
           ),
           child: child,

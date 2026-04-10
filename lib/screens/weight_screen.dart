@@ -185,7 +185,7 @@ class _WeightScreenState extends State<WeightScreen> {
                             isCurved:       true,
                             color:          AppColors.indigo,
                             barWidth:       2.5,
-                            dotData:        FlDotData(getDotPainter: (_, __, ___, ____) => FlDotCirclePainter(radius: 4, color: AppColors.indigo, strokeWidth: 0, strokeColor: Colors.transparent)),
+                            dotData:        FlDotData(getDotPainter: (spot, percent, barData, index) => FlDotCirclePainter(radius: 4, color: AppColors.indigo, strokeWidth: 0, strokeColor: Colors.transparent)),
                           ),
                         ],
                       ),

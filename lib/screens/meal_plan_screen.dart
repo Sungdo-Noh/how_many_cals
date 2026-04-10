@@ -113,7 +113,7 @@ class _CalorieBanner extends StatelessWidget {
           end: Alignment.bottomRight,
         ),
         borderRadius: AppRadius.bXl,
-        boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.35), blurRadius: 24, offset: const Offset(0, 8))],
+        boxShadow: [BoxShadow(color: AppColors.primary.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 8))],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -165,7 +165,7 @@ class _MealCard extends StatelessWidget {
               Container(
                 width: 44, height: 44,
                 decoration: BoxDecoration(
-                  color:        mealColor.withOpacity(0.10),
+                  color:        mealColor.withValues(alpha: 0.10),
                   borderRadius: AppRadius.bLg,
                 ),
                 child: Center(child: Text(meal.emoji, style: const TextStyle(fontSize: 22))),

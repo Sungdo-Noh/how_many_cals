@@ -20,9 +20,9 @@ void main() {
   SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
-      statusBarColor:            Colors.transparent,
-      statusBarIconBrightness:   Brightness.dark,
-      statusBarBrightness:       Brightness.light,
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      statusBarBrightness: Brightness.light,
     ),
   );
   runApp(const OcalmonApp());
@@ -36,15 +36,15 @@ final _router = GoRouter(
     ShellRoute(
       builder: (context, state, child) => MainShell(child: child),
       routes: [
-        GoRoute(path: '/',          builder: (_, __) => const HomeScreen()),
-        GoRoute(path: '/weight',    builder: (_, __) => const WeightScreen()),
-        GoRoute(path: '/meal-plan', builder: (_, __) => const MealPlanScreen()),
-        GoRoute(path: '/stats',     builder: (_, __) => const StatsScreen()),
-        GoRoute(path: '/profile',   builder: (_, __) => const ProfileScreen()),
+        GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
+        GoRoute(path: '/weight', builder: (_, _) => const WeightScreen()),
+        GoRoute(path: '/meal-plan', builder: (_, _) => const MealPlanScreen()),
+        GoRoute(path: '/stats', builder: (_, _) => const StatsScreen()),
+        GoRoute(path: '/profile', builder: (_, _) => const ProfileScreen()),
       ],
     ),
     // Camera: full-screen, no bottom nav
-    GoRoute(path: '/camera', builder: (_, __) => const CameraScreen()),
+    GoRoute(path: '/camera', builder: (_, _) => const CameraScreen()),
   ],
 );
 
@@ -55,17 +55,16 @@ class OcalmonApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
-      title:                    '오칼몇',
+      title: '오칼몇',
       debugShowCheckedModeBanner: false,
-      routerConfig:             _router,
+      routerConfig: _router,
       theme: ThemeData(
-        useMaterial3:           true,
-        fontFamily:             'Pretendard',
+        useMaterial3: true,
+        fontFamily: 'Pretendard',
         scaffoldBackgroundColor: AppColors.surfaceAlt,
         colorScheme: ColorScheme.fromSeed(
-          seedColor:   AppColors.primary,
-          surface:     AppColors.surface,
-          background:  AppColors.surfaceAlt,
+          seedColor: AppColors.primary,
+          surface: AppColors.surface,
         ),
         appBarTheme: const AppBarTheme(
           backgroundColor: AppColors.surface,
@@ -73,8 +72,8 @@ class OcalmonApp extends StatelessWidget {
           elevation: 0,
         ),
         // Remove ink splash for cleaner mobile feel
-        splashFactory:          NoSplash.splashFactory,
-        highlightColor:         Colors.transparent,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
       ),
     );
   }

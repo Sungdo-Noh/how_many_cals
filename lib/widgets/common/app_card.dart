@@ -35,8 +35,8 @@ class AppCard extends StatelessWidget {
     final shadow = boxShadow ?? [
       BoxShadow(
         color:  variant == CardVariant.dark
-            ? Colors.black.withOpacity(0.20)
-            : Colors.black.withOpacity(0.08),
+            ? Colors.black.withValues(alpha: 0.20)
+            : Colors.black.withValues(alpha: 0.08),
         blurRadius:   16,
         offset:       const Offset(0, 4),
       ),

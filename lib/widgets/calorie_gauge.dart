@@ -2,7 +2,6 @@
 // CalorieGauge  ·  Component: "CalorieGauge"
 // Figma: Custom SVG cylinder — CustomPainter equivalent in Flutter
 // ─────────────────────────────────────────────────────────────────────────────
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_typography.dart';

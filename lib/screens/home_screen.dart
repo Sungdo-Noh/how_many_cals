@@ -158,7 +158,7 @@ class _Header extends StatelessWidget {
           ),
           const Spacer(),
           Text(
-            '3월 ${selectedDate}일 ($dayLabel)',
+            '3월 $selectedDate일 ($dayLabel)',
             style: const TextStyle(
               fontFamily: AppTypography.fontFamily,
               fontSize:   AppTypography.sizeMd,
@@ -336,7 +336,7 @@ class _FoodListSheet extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '3월 ${date}일 식사 기록',
+                    '3월 $date일 식사 기록',
                     style: const TextStyle(
                       fontFamily: AppTypography.fontFamily,
                       fontSize:   AppTypography.sizeTitle,

@@ -34,7 +34,7 @@ class AppBottomNav extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: const Border(top: BorderSide(color: AppColors.borderMid)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 12, offset: const Offset(0, -2))],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, -2))],
       ),
       child: SafeArea(
         top: false,
@@ -58,7 +58,7 @@ class AppBottomNav extends StatelessWidget {
               Expanded(
                 child: Center(
                   child: GestureDetector(
-                    onTap: () => context.go('/camera'),
+                    onTap: () => context.push('/camera'),
                     child: Container(
                       width: 56, height: 56,
                       margin: const EdgeInsets.only(bottom: 10),
@@ -67,7 +67,7 @@ class AppBottomNav extends StatelessWidget {
                         shape:  BoxShape.circle,
                         boxShadow: [
                           BoxShadow(
-                            color:  AppColors.primary.withOpacity(0.45),
+                            color:  AppColors.primary.withValues(alpha: 0.45),
                             blurRadius: 16, offset: const Offset(0, 6),
                           ),
                         ],

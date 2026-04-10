@@ -208,7 +208,7 @@ class _AchievementBanner extends StatelessWidget {
           end: Alignment.bottomRight,
         ),
         borderRadius: AppRadius.bXl,
-        boxShadow: [BoxShadow(color: AppColors.primary.withOpacity(0.35), blurRadius: 24, offset: const Offset(0, 8))],
+        boxShadow: [BoxShadow(color: AppColors.primary.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 8))],
       ),
       child: Row(
         children: [
@@ -226,7 +226,7 @@ class _AchievementBanner extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                border:       Border.all(color: Colors.white.withOpacity(0.8), width: 2),
+                border:       Border.all(color: Colors.white.withValues(alpha: 0.8), width: 2),
                 borderRadius: AppRadius.bFull,
               ),
               child: const Text('통계 보기 →', style: TextStyle(fontFamily: AppTypography.fontFamily, fontSize: AppTypography.sizeMd, fontWeight: AppTypography.semibold, color: Colors.white)),

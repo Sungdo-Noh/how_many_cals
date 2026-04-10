@@ -31,7 +31,7 @@ class ScreenHeader extends StatelessWidget implements PreferredSizeWidget {
         color: AppColors.surface,
         boxShadow: noBorder
             ? null
-            : [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 8, offset: const Offset(0, 2))],
+            : [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, 2))],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(

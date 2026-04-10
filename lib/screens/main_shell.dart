@@ -22,10 +22,18 @@ class MainShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF7F8FA),
-      body:            child,
-      bottomNavigationBar: AppBottomNav(currentIndex: _navIndex(context)),
+    final currentIndex = _navIndex(context);
+    return PopScope(
+      canPop: currentIndex == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        context.go('/');
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF7F8FA),
+        body:            child,
+        bottomNavigationBar: AppBottomNav(currentIndex: currentIndex),
+      ),
     );
   }
 }
