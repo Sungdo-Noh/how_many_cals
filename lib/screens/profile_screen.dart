@@ -4,9 +4,11 @@
 // Layers: Header / AchievementBanner / UserCard / InfoSection / GoalSection / AppSection / Actions
 // ─────────────────────────────────────────────────────────────────────────────
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:go_router/go_router.dart';
 import '../data/mock_data.dart';
 import '../data/models.dart';
+import '../data/auth_service.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
 import '../tokens/app_spacing.dart';
@@ -45,21 +47,82 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // ── Edit modal ─────────────────────────────────────────────────────────────
   void _openEdit(String key, String currentValue) {
-    final ctrl = TextEditingController(text: currentValue);
+    if (key == '닉네임' || key == '이메일') {
+      final ctrl = TextEditingController(text: currentValue);
+      showModalBottomSheet(
+        context:            context,
+        isScrollControlled: true,
+        backgroundColor:    Colors.transparent,
+        builder: (_) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+          child: _EditSheet(
+            title:      '$key 수정',
+            controller: ctrl,
+            onSave: () {
+              setState(() => _info = _applyEdit(_info, key, ctrl.text.trim()));
+              Navigator.pop(context);
+            },
+            onCancel: () => Navigator.pop(context),
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Determine picker items
+    List<String> items = [];
+    String unit = '';
+    int initialIndex = 0;
+
+    String cleanVal = currentValue.replaceAll(RegExp(r'[^0-9\.]'), '');
+    
+    if (key == '현재 체중' || key == '목표 체중') {
+      unit = 'kg';
+      for (double i = 40.0; i <= 150.0; i += 0.5) {
+        items.add(i.toStringAsFixed(1));
+      }
+      initialIndex = items.indexOf(cleanVal);
+      if (initialIndex < 0) initialIndex = items.length ~/ 2;
+    } else if (key == '키') {
+      unit = 'cm';
+      for (double i = 120.0; i <= 250.0; i += 1.0) {
+        items.add(i.toStringAsFixed(1));
+      }
+      initialIndex = items.indexOf(cleanVal);
+      if (initialIndex < 0) initialIndex = items.length ~/ 2;
+    } else if (key == '일일 목표 칼로리') {
+      unit = 'kcal';
+      for (int i = 1000; i <= 5000; i += 50) {
+        items.add(i.toString());
+      }
+      initialIndex = items.indexOf(cleanVal);
+      if (initialIndex < 0) initialIndex = items.length ~/ 2;
+    } else if (key == '활동량') {
+      items = ['거의 없음', '조금 활동적', '보통', '매우 활동적'];
+      initialIndex = items.indexOf(currentValue);
+      if (initialIndex < 0) initialIndex = 0;
+    } else if (key == '성별') {
+      items = ['남성', '여성', '기타'];
+      initialIndex = items.indexOf(currentValue);
+      if (initialIndex < 0) initialIndex = 0;
+    }
+
     showModalBottomSheet(
       context:            context,
       isScrollControlled: true,
       backgroundColor:    Colors.transparent,
       builder: (_) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: _EditSheet(
-          title:      '$key 수정',
-          controller: ctrl,
-          onSave: () {
-            setState(() => _info = _applyEdit(_info, key, ctrl.text.trim()));
-            Navigator.pop(context);
-          },
-          onCancel: () => Navigator.pop(context),
+        child: _PickerSheet(
+           title: '$key 수정',
+           unit: unit,
+           items: items,
+           initialIndex: initialIndex,
+           onSave: (val) {
+             setState(() => _info = _applyEdit(_info, key, val));
+             Navigator.pop(context);
+           },
+           onCancel: () => Navigator.pop(context),
         ),
       ),
     );
@@ -103,7 +166,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
           // ── AchievementBanner ────────────────────────────────────────────
-          _AchievementBanner(onViewStats: () => context.go('/diet')),
+          _AchievementBanner(onViewStats: () => context.push('/stats')),
           const SizedBox(height: AppSpacing.lg),
 
           // ── UserCard ─────────────────────────────────────────────────────
@@ -168,7 +231,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: AppSpacing.lg),
 
           // ── Actions ──────────────────────────────────────────────────────
-          AppButton(label: '로그아웃', variant: ButtonVariant.danger, fullWidth: true),
+          AppButton(
+            label: '로그아웃',
+            variant: ButtonVariant.danger,
+            fullWidth: true,
+            onPressed: () async {
+              await AuthService.logout();
+              if (context.mounted) context.go('/login');
+            },
+          ),
           const SizedBox(height: AppSpacing.sm),
           Center(
             child: TextButton(
@@ -392,6 +463,104 @@ class _EditSheet extends StatelessWidget {
             fullWidth: true,
             size:      ButtonSize.lg,
             onPressed: onSave,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── PickerSheet ───────────────────────────────────────────────────────────────
+class _PickerSheet extends StatefulWidget {
+  final String title;
+  final String unit;
+  final List<String> items;
+  final int initialIndex;
+  final ValueChanged<String> onSave;
+  final VoidCallback onCancel;
+
+  const _PickerSheet({
+    required this.title,
+    required this.unit,
+    required this.items,
+    required this.initialIndex,
+    required this.onSave,
+    required this.onCancel,
+  });
+
+  @override
+  State<_PickerSheet> createState() => _PickerSheetState();
+}
+
+class _PickerSheetState extends State<_PickerSheet> {
+  late int _currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 380,
+      padding:    const EdgeInsets.fromLTRB(20, 20, 20, 32),
+      decoration: const BoxDecoration(
+        color:        AppColors.surface,
+        borderRadius: BorderRadius.vertical(top: AppRadius.xxl),
+      ),
+      child: Column(
+        children: [
+          // Handle bar
+          Center(
+            child: Container(
+              width: 40, height: 4,
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(color: AppColors.border, borderRadius: AppRadius.bFull),
+            ),
+          ),
+          // Title row
+          Row(
+            children: [
+              Text(widget.title, style: const TextStyle(fontFamily: AppTypography.fontFamily, fontSize: AppTypography.sizeTitle, fontWeight: AppTypography.bold, color: AppColors.textPrimary)),
+              const Spacer(),
+              IconButton(onPressed: widget.onCancel, icon: const Icon(Icons.close, color: AppColors.textMuted)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Picker area
+          Expanded(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CupertinoPicker(
+                  itemExtent: 48,
+                  scrollController: FixedExtentScrollController(initialItem: widget.initialIndex),
+                  onSelectedItemChanged: (idx) => setState(() => _currentIndex = idx),
+                  children: widget.items.map((e) => Center(
+                    child: Text(e, style: const TextStyle(fontFamily: AppTypography.fontFamily, fontSize: 24, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                  )).toList(),
+                ),
+                // Unit overlay
+                if (widget.unit.isNotEmpty)
+                  Positioned(
+                    right: 48,
+                    child: Container(
+                      alignment: Alignment.centerLeft,
+                      child: Text(widget.unit, style: const TextStyle(fontFamily: AppTypography.fontFamily, fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.textSecondary)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          AppButton(
+            label:     '저장하기',
+            variant:   ButtonVariant.primary,
+            fullWidth: true,
+            size:      ButtonSize.lg,
+            onPressed: () => widget.onSave(widget.items[_currentIndex]),
           ),
         ],
       ),

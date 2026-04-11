@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:go_router/go_router.dart';
 import '../data/mock_data.dart';
 import '../data/models.dart';
 import '../tokens/app_colors.dart';
@@ -60,7 +61,7 @@ class _WeightScreenState extends State<WeightScreen> {
       appBar: ScreenHeader(
         title: '체중',
         actions: GestureDetector(
-          onTap: () => Navigator.pop(context),
+          onTap: () => context.go('/'),
           child: Container(
             width: 36, height: 36,
             decoration: const BoxDecoration(

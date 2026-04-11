@@ -34,9 +34,9 @@ class MacroBar extends StatelessWidget {
             label,
             style: const TextStyle(
               fontFamily: AppTypography.fontFamily,
-              fontSize:   AppTypography.sizeXs,
+              fontSize: AppTypography.sizeXs,
               fontWeight: AppTypography.medium,
-              color:      AppColors.textMuted,
+              color: AppColors.textMuted,
             ),
           ),
           const SizedBox(height: 4),
@@ -44,7 +44,8 @@ class MacroBar extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 6, height: 6,
+                width: 6,
+                height: 6,
                 decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               ),
               const SizedBox(width: 6),
@@ -52,10 +53,10 @@ class MacroBar extends StatelessWidget {
                 child: ClipRRect(
                   borderRadius: AppRadius.bFull,
                   child: LinearProgressIndicator(
-                    value:           pct,
-                    minHeight:       5,
+                    value: pct,
+                    minHeight: 5,
                     backgroundColor: AppColors.border,
-                    valueColor:      AlwaysStoppedAnimation<Color>(color),
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
                   ),
                 ),
               ),
@@ -70,17 +71,17 @@ class MacroBar extends StatelessWidget {
                   text: '$cur',
                   style: const TextStyle(
                     fontFamily: AppTypography.fontFamily,
-                    fontSize:   AppTypography.sizeBase,
+                    fontSize: AppTypography.sizeBase,
                     fontWeight: AppTypography.bold,
-                    color:      AppColors.textPrimary,
+                    color: AppColors.textPrimary,
                   ),
                 ),
                 TextSpan(
                   text: '/${total}g',
                   style: const TextStyle(
                     fontFamily: AppTypography.fontFamily,
-                    fontSize:   AppTypography.sizeBase,
-                    color:      AppColors.textHint,
+                    fontSize: AppTypography.sizeBase,
+                    color: AppColors.textHint,
                   ),
                 ),
               ],

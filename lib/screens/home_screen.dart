@@ -144,15 +144,15 @@ class _Header extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(AppSpacing.xl, 14, AppSpacing.xl, 8),
       child: Row(
         children: [
-          const Text('🌿', style: TextStyle(fontSize: 21)),
-          const SizedBox(width: 6),
+          Image.asset('assets/logo/logo.png', width: 24, height: 24),
+          const SizedBox(width: 8),
           const Text(
             '오칼몇',
             style: TextStyle(
               fontFamily:    AppTypography.fontFamily,
               fontSize:      21,
               fontWeight:    AppTypography.black,
-              color:         AppColors.primary,
+              color:         AppColors.textPrimary, // Changed from primary to textPrimary for better harmony
               letterSpacing: -0.5,
             ),
           ),

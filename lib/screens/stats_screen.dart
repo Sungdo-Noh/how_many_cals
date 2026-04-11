@@ -6,6 +6,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:go_router/go_router.dart';
 import '../data/mock_data.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
@@ -21,7 +22,13 @@ class StatsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.surfaceAlt,
-      appBar: const ScreenHeader(title: '통계'),
+      appBar: ScreenHeader(
+        title: '통계',
+        leading: GestureDetector(
+          onTap: () => context.pop(),
+          child: const Icon(Icons.arrow_back_ios_new, size: 20, color: AppColors.textPrimary),
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [

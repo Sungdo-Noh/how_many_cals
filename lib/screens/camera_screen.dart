@@ -8,8 +8,11 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:camera/camera.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 import '../data/mock_data.dart';
 import '../data/models.dart';
+import '../data/food_service.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
 import '../tokens/app_spacing.dart';
@@ -57,6 +60,29 @@ class _CameraScreenState extends State<CameraScreen> {
   }
 }
 
+// ── Isolate Processing Function ─────────────────────────────────────────────
+Future<XFile> _processImageIsolate(String imagePath) async {
+  final bytes = await File(imagePath).readAsBytes();
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) return XFile(imagePath);
+
+  // 1:1 Crop from center
+  final size = decoded.width < decoded.height ? decoded.width : decoded.height;
+  final x = (decoded.width - size) ~/ 2;
+  final y = (decoded.height - size) ~/ 2;
+  final cropped = img.copyCrop(decoded, x: x, y: y, width: size, height: size);
+
+  // Resize to 160x160
+  final resized = img.copyResize(cropped, width: 160, height: 160);
+
+  final outBytes = img.encodeJpg(resized, quality: 85);
+  final tempDir = Directory.systemTemp;
+  final outPath = '${tempDir.path}/ai_crop_${DateTime.now().millisecondsSinceEpoch}.jpg';
+  
+  await File(outPath).writeAsBytes(outBytes);
+  return XFile(outPath);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // CameraView
 // ─────────────────────────────────────────────────────────────────────────────
@@ -73,6 +99,7 @@ class _CameraView extends StatefulWidget {
 class _CameraViewState extends State<_CameraView> {
   CameraController? _controller;
   bool _isCameraInitialized = false;
+  bool _isProcessing = false;
 
   @override
   void initState() {
@@ -115,25 +142,34 @@ class _CameraViewState extends State<_CameraView> {
 
   Future<void> _takePicture() async {
     if (_controller == null || !_controller!.value.isInitialized) return;
-    if (_controller!.value.isTakingPicture) return;
+    if (_controller!.value.isTakingPicture || _isProcessing) return;
 
     try {
+      setState(() => _isProcessing = true);
       final XFile file = await _controller!.takePicture();
-      widget.onShutter(file);
+      final processedFile = await compute(_processImageIsolate, file.path);
+      widget.onShutter(processedFile);
     } catch (e) {
       debugPrint('Take picture error: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
   Future<void> _pickGalleryImage() async {
+    if (_isProcessing) return;
     try {
       final picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
       if (image != null) {
-        widget.onShutter(image);
+        setState(() => _isProcessing = true);
+        final processedFile = await compute(_processImageIsolate, image.path);
+        widget.onShutter(processedFile);
       }
     } catch (e) {
       debugPrint('Gallery picker error: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
@@ -153,6 +189,17 @@ class _CameraViewState extends State<_CameraView> {
                 colors: [Color(0xFF2A2A2A), Color(0xFF1A1A1A), Color(0xFF2C2C2C)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
+              ),
+            ),
+          ),
+        
+        // Processing Overlay
+        if (_isProcessing)
+          Positioned.fill(
+            child: Container(
+              color: Colors.black54,
+              child: const Center(
+                child: CircularProgressIndicator(color: AppColors.primary),
               ),
             ),
           ),
@@ -184,14 +231,20 @@ class _CameraViewState extends State<_CameraView> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    '오칼몇',
-                    style: TextStyle(
-                      fontFamily: AppTypography.fontFamily,
-                      fontSize: AppTypography.sizeH2,
-                      fontWeight: AppTypography.bold,
-                      color: Colors.white,
-                    ),
+                  Row(
+                    children: [
+                      Image.asset('assets/logo/logo.png', width: 28, height: 28),
+                      const SizedBox(width: 8),
+                      const Text(
+                        '오칼몇',
+                        style: TextStyle(
+                          fontFamily: AppTypography.fontFamily,
+                          fontSize: AppTypography.sizeH2,
+                          fontWeight: AppTypography.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
                   ),
                   GestureDetector(
                     onTap: () {
@@ -219,8 +272,8 @@ class _CameraViewState extends State<_CameraView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               SizedBox(
-                width: 240,
-                height: 240,
+                width: 330,
+                height: 330,
                 child: Stack(
                   children: [
                     // Corner brackets
@@ -269,86 +322,89 @@ class _CameraViewState extends State<_CameraView> {
           bottom: 0,
           left: 0,
           right: 0,
-          child: SafeArea(
-            top: false,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.xl,
-                AppSpacing.lg,
-                AppSpacing.xl,
-                AppSpacing.xxl,
-              ),
-              decoration: const BoxDecoration(
-                color: AppColors.dark,
-                border: Border(top: BorderSide(color: Color(0x1AFFFFFF))),
-              ),
+          child: Container(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.xl,
+              AppSpacing.lg,
+              AppSpacing.xl,
+              AppSpacing.xl + MediaQuery.of(context).padding.bottom,
+            ),
+            decoration: const BoxDecoration(
+              color: AppColors.dark,
+              border: Border(top: BorderSide(color: Color(0x1AFFFFFF))),
+            ),
               child: Column(
                 children: [
                   // Tab segment
                   _TabSegment(active: '촬영', onSwitch: widget.onSwitchManual),
                   const SizedBox(height: AppSpacing.xxl),
                   // Shutter row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Stack(
+                    alignment: Alignment.center,
                     children: [
-                      GestureDetector(
-                        onTap: _pickGalleryImage,
-                        child: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.15),
-                            borderRadius: AppRadius.bLg,
-                          ),
-                          child: const Icon(
-                            Icons.image_outlined,
-                            color: Colors.white,
-                            size: 22,
+                      // Gallery Left
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: GestureDetector(
+                          onTap: _pickGalleryImage,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.15),
+                              borderRadius: AppRadius.bLg,
+                            ),
+                            child: const Icon(
+                              Icons.image_outlined,
+                              color: Colors.white,
+                              size: 22,
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 48),
-                      GestureDetector(
-                        onTap: _takePicture,
-                        child: Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 4),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x4DFFFFFF),
-                                blurRadius: 8,
-                                spreadRadius: 2,
-                              ),
-                              BoxShadow(
-                                color: Color(0x66000000),
-                                blurRadius: 24,
-                                offset: Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: Center(
-                            child: Container(
-                              width: 56,
-                              height: 56,
-                              decoration: const BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
+                      // Shutter Center
+                      Align(
+                        alignment: Alignment.center,
+                        child: GestureDetector(
+                          onTap: _takePicture,
+                          child: Container(
+                            width: 72,
+                            height: 72,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 4),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x4DFFFFFF),
+                                  blurRadius: 8,
+                                  spreadRadius: 2,
+                                ),
+                                BoxShadow(
+                                  color: Color(0x66000000),
+                                  blurRadius: 24,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
+                            ),
+                            child: Center(
+                              child: Container(
+                                width: 56,
+                                height: 56,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 48),
                     ],
                   ),
                 ],
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -369,10 +425,40 @@ class _ResultView extends StatefulWidget {
 class _ResultViewState extends State<_ResultView> {
   int? _selectedId;
   int _servingIdx = 1;
+  List<AiResult> _results = [];
+  bool _isLoading = false;
 
   AiResult? get _selected =>
-      MockData.aiResults.where((r) => r.id == _selectedId).firstOrNull;
+      _results.where((r) => r.id == _selectedId).firstOrNull;
   double get _mult => MockData.servingOptions[_servingIdx];
+
+  @override
+  void initState() {
+    super.initState();
+    _analyzeImage();
+  }
+
+  Future<void> _analyzeImage() async {
+    if (widget.imageFile == null) return;
+    setState(() => _isLoading = true);
+    
+    final response = await FoodService.analyzeFoodImage(File(widget.imageFile!.path));
+    
+    if (mounted) {
+      if (response['success'] == true) {
+        setState(() {
+          _results = List<AiResult>.from(response['data']);
+          if (_results.isNotEmpty) {
+            _selectedId = _results.firstWhere((r) => r.isTopResult, orElse: () => _results.first).id;
+          }
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+        // Error handling normally goes here
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -417,7 +503,14 @@ class _ResultViewState extends State<_ResultView> {
           ),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.xl),
-            child: Column(
+            child: _isLoading
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(40.0),
+                      child: CircularProgressIndicator(color: AppColors.primary),
+                    ),
+                  )
+                : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
