@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthService {
   // TODO: 실제 서버 주소가 확정되면 여기에 반영하세요.
-  static const String baseUrl = 'http://10.0.2.2:8080';
+  static const String baseUrl = 'http://ec2-3-26-148-236.ap-southeast-2.compute.amazonaws.com:8080';
   static const String _tokenKey = 'ocm_access_token';
 
   /// 저장된 토큰을 가져옵니다.
@@ -49,7 +49,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    /*
+    
     // TODO: 서버 연동 시 아래 주석을 풀고 사용하세요. (제시해주신 명세서 완벽 반영)
     try {
       final response = await http.post(
@@ -65,18 +65,18 @@ class AuthService {
     } catch (e) {
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
-    */
+    
 
     // --- 임시 목업(Mock) 구역 ---
     // 0.8초 대기 후 무조건 성공 반환
-    await Future.delayed(const Duration(milliseconds: 800));
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_tokenKey, 'mock_token');
-    } catch (_) {
-      // SharedPreferences 오류가 나도 무시하고 진행되게 함
-    }
-    return {'success': true, 'message': '회원가입에 성공했어요.'};
+    // await Future.delayed(const Duration(milliseconds: 800));
+    // try {
+    //   final prefs = await SharedPreferences.getInstance();
+    //   await prefs.setString(_tokenKey, 'mock_token');
+    // } catch (_) {
+    //   // SharedPreferences 오류가 나도 무시하고 진행되게 함
+    // }
+    // return {'success': true, 'message': '회원가입에 성공했어요.'};
   }
 
   /// 로그인
@@ -84,7 +84,6 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    /*
     // TODO: 서버 연동 시 아래 주석을 풀고 사용하세요. (제시해주신 명세서 완벽 반영)
     try {
       final response = await http.post(
@@ -100,9 +99,9 @@ class AuthService {
     } catch (e) {
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
-    */
 
     // --- 임시 목업(Mock) 구역 ---
+    /*
     // 0.8초 대기 후 무조건 성공 반환
     await Future.delayed(const Duration(milliseconds: 800));
     try {
@@ -112,6 +111,7 @@ class AuthService {
       // SharedPreferences 오류가 나도 무시하고 진행되게 함
     }
     return {'success': true, 'message': '로그인에 성공했어요.'};
+    */
   }
 
   /// 프로필 입력/수정
@@ -120,7 +120,7 @@ class AuthService {
     required String gender,
     required int height,
     required int weight,
-    required String activityLevel,``
+    required String activityLevel,
   }) async {
     // --- 클라이언트 측 사전 유효성 검사 (명세서 400 에러 사전 방지) ---
     final trimmedNickname = nickname.trim();
@@ -143,7 +143,6 @@ class AuthService {
       return {'success': false, 'message': '체중은 300kg 이하로 입력해주세요.'};
     }
 
-    /*
     // TODO: 서버 연동 시 아래 주석을 풀고 사용하세요. (제시해주신 명세서 완벽 반영)
     try {
       final token = await getAccessToken();
@@ -166,9 +165,9 @@ class AuthService {
     } catch (e) {
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
-    */
 
     // --- 임시 목업(Mock) 구역 ---
+    /*
     await Future.delayed(const Duration(milliseconds: 800));
     
     // (더미 테스트) 만약 닉네임이 '테스트'라면 중복 에러 발생 시뮬레이션
@@ -177,5 +176,6 @@ class AuthService {
     }
 
     return {'success': true, 'message': '추가 정보 입력에 성공했어요.'}; // 1009 성공 모의
+    */
   }
 }

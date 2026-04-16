@@ -448,6 +448,12 @@ class _ResultViewState extends State<_ResultView> {
       if (response['success'] == true) {
         setState(() {
           _results = List<AiResult>.from(response['data']);
+          // '직접 입력' 항목 수동 추가 (ID: 0으로 설정)
+          _results.add(const AiResult(
+            id: 0,
+            foodName: '직접 입력',
+            isTopResult: false,
+          ));
           if (_results.isNotEmpty) {
             _selectedId = _results.firstWhere((r) => r.isTopResult, orElse: () => _results.first).id;
           }
@@ -534,9 +540,9 @@ class _ResultViewState extends State<_ResultView> {
                 const SizedBox(height: AppSpacing.lg),
 
                 // AI result list
-                ...MockData.aiResults.map((r) {
+                ..._results.map((r) {
                   final isSelected = _selectedId == r.id;
-                  final isDirect = r.id == 4;
+                  final isDirect = r.id == 0;
                   return Column(
                     children: [
                       GestureDetector(

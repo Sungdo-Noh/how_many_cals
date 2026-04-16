@@ -8,7 +8,7 @@ import 'models.dart';
 class FoodService {
   /// AI 음식 분석 (이미지 업로드)
   static Future<Map<String, dynamic>> analyzeFoodImage(File imageFile) async {
-    /*
+    
     // TODO: 서버 연동 시 아래 코드를 활성화하세요.
     // 주의사항: Flutter 앱은 AI 서버를 직접 호출할 수 없습니다 (Webhook 콜백을 앱이 받을 수 없기 때문입니다).
     // 따라서 앱은 반드시 메인 백엔드(Spring) 서버에 이미지를 전송(Multipart)해야 하며,
@@ -43,17 +43,17 @@ class FoodService {
     } catch (e) {
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
-    */
+    
 
     // --- 임시 목업(Mock) 구역 ---
-    await Future.delayed(const Duration(milliseconds: 1500));
+    // await Future.delayed(const Duration(milliseconds: 1500));
     
-    // 명세에 작성된 예시 데이터 전달
-    final mockResults = [
-      AiResult(id: 1, foodName: '제육볶음', confidence: 98, serving: '1인분', kcal: 450, isTopResult: true),
-      AiResult(id: 2, foodName: '오징어볶음', confidence: 85, serving: '1인분', kcal: 410, isTopResult: false),
-    ];
+    // // 명세에 작성된 예시 데이터 전달
+    // final mockResults = [
+    //   AiResult(id: 1, foodName: '제육볶음', confidence: 98, serving: '1인분', kcal: 450, isTopResult: true),
+    //   AiResult(id: 2, foodName: '오징어볶음', confidence: 85, serving: '1인분', kcal: 410, isTopResult: false),
+    // ];
     
-    return {'success': true, 'data': mockResults};
+    // return {'success': true, 'data': mockResults};
   }
 }
