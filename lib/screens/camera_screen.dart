@@ -427,6 +427,7 @@ class _ResultViewState extends State<_ResultView> {
   int _servingIdx = 1;
   List<AiResult> _results = [];
   bool _isLoading = false;
+  String? _errorMessage;
 
   AiResult? get _selected =>
       _results.where((r) => r.id == _selectedId).firstOrNull;
@@ -458,10 +459,13 @@ class _ResultViewState extends State<_ResultView> {
             _selectedId = _results.firstWhere((r) => r.isTopResult, orElse: () => _results.first).id;
           }
           _isLoading = false;
+          _errorMessage = null;
         });
       } else {
-        setState(() => _isLoading = false);
-        // Error handling normally goes here
+        setState(() {
+          _isLoading = false;
+          _errorMessage = response['message'] as String? ?? '알 수 없는 오류가 발생했어요.';
+        });
       }
     }
   }
@@ -510,12 +514,77 @@ class _ResultViewState extends State<_ResultView> {
           Padding(
             padding: const EdgeInsets.all(AppSpacing.xl),
             child: _isLoading
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(40.0),
-                      child: CircularProgressIndicator(color: AppColors.primary),
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 40),
+                    const CircularProgressIndicator(color: AppColors.primary),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'AI 분석 중이에요...',
+                      style: TextStyle(
+                        fontFamily: AppTypography.fontFamily,
+                        fontSize: AppTypography.sizeMd,
+                        color: AppColors.textMuted,
+                      ),
                     ),
-                  )
+                    const SizedBox(height: 8),
+                    Text(
+                      '스스로 AI 서버와 통신하고 있어요.',
+                      style: TextStyle(
+                        fontFamily: AppTypography.fontFamily,
+                        fontSize: AppTypography.sizeBase,
+                        color: AppColors.textHint,
+                      ),
+                    ),
+                    const SizedBox(height: 40),
+                  ],
+                )
+              : _errorMessage != null
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 40),
+                        const Text('⚠️', style: TextStyle(fontSize: 40)),
+                        const SizedBox(height: 16),
+                        Text(
+                          _errorMessage!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontFamily: AppTypography.fontFamily,
+                            fontSize: AppTypography.sizeMd,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _errorMessage = null;
+                              _isLoading = true;
+                            });
+                            _analyzeImage();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: AppRadius.bFull,
+                            ),
+                            child: const Text(
+                              '다시 시도',
+                              style: TextStyle(
+                                fontFamily: AppTypography.fontFamily,
+                                fontSize: AppTypography.sizeMd,
+                                fontWeight: AppTypography.semibold,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 40),
+                      ],
+                    )
                 : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -592,7 +661,7 @@ class _ResultViewState extends State<_ResultView> {
                                             color: AppColors.textPrimary,
                                           ),
                                         ),
-                                        if (r.confidence != null) ...[
+                                        if (r.confidencePct != null) ...[
                                           const SizedBox(width: 8),
                                           Container(
                                             padding: const EdgeInsets.symmetric(
@@ -606,7 +675,7 @@ class _ResultViewState extends State<_ResultView> {
                                               borderRadius: AppRadius.bFull,
                                             ),
                                             child: Text(
-                                              '${r.confidence}%',
+                                              '${r.confidencePct}%',
                                               style: TextStyle(
                                                 fontFamily:
                                                     AppTypography.fontFamily,
@@ -622,9 +691,9 @@ class _ResultViewState extends State<_ResultView> {
                                         ],
                                       ],
                                     ),
-                                    if (r.serving != null)
+                                    if (!isDirect && (r.servingUnit != null || r.serving != null))
                                       Text(
-                                        '${r.serving} · 약 ${r.kcal} kcal',
+                                        r.servingDisplay,
                                         style: const TextStyle(
                                           fontFamily: AppTypography.fontFamily,
                                           fontSize: AppTypography.sizeBase,

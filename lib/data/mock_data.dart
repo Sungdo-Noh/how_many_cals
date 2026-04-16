@@ -162,12 +162,12 @@ abstract final class MockData {
     ),
   ];
 
-  // ── Camera AI results ─────────────────────────────────────────────────────
+  // ── Camera AI results (사용 중단 예정 - 실서버 전환 완료) ────────────────────
   static const List<AiResult> aiResults = [
     AiResult(
       id: 1,
       foodName: '김치볶음밥',
-      confidence: 93,
+      confidence: 0.93,
       serving: '1공기',
       kcal: 520,
       isTopResult: true,
@@ -175,7 +175,7 @@ abstract final class MockData {
     AiResult(
       id: 2,
       foodName: '오므라이스',
-      confidence: 4,
+      confidence: 0.04,
       serving: '1인분',
       kcal: 480,
       isTopResult: false,
@@ -183,7 +183,7 @@ abstract final class MockData {
     AiResult(
       id: 3,
       foodName: '볶음밥',
-      confidence: 2,
+      confidence: 0.02,
       serving: '1인분',
       kcal: 465,
       isTopResult: false,

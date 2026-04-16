@@ -1,59 +1,232 @@
-// ignore_for_file: unused_import
+// ─────────────────────────────────────────────────────────────────────────────
+// FoodService  ·  AI 음식 이미지 분석 API 연동
+//
+// 흐름:
+//   1. POST /food/analyze  → ai_log_id 취득 (202 Accepted)
+//   2. GET  /food/analyze/{aiLogId}/subscribe  → SSE 이벤트 수신
+//      └─ SSE 연결 실패 시: GET /food/analyze/{aiLogId} 폴링으로 폴백
+// ─────────────────────────────────────────────────────────────────────────────
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'auth_service.dart';
 import 'models.dart';
+import 'package:http_parser/http_parser.dart';
 
 class FoodService {
-  /// AI 음식 분석 (이미지 업로드)
-  static Future<Map<String, dynamic>> analyzeFoodImage(File imageFile) async {
-    
-    // TODO: 서버 연동 시 아래 코드를 활성화하세요.
-    // 주의사항: Flutter 앱은 AI 서버를 직접 호출할 수 없습니다 (Webhook 콜백을 앱이 받을 수 없기 때문입니다).
-    // 따라서 앱은 반드시 메인 백엔드(Spring) 서버에 이미지를 전송(Multipart)해야 하며,
-    // 메인 서버가 AI 서버와 통신(비동기)한 후 최종 결과를 앱에 전달해 주어야 합니다.
+  // ── 1단계: 이미지 업로드 → ai_log_id 취득 ─────────────────────────────────
+  /// POST /food/analyze
+  /// 성공 시 { 'success': true, 'aiLogId': int } 반환
+  /// 실패 시 { 'success': false, 'message': String } 반환
+  static Future<Map<String, dynamic>> uploadFoodImage(File imageFile) async {
     try {
-      final token = await AuthService.getAccessToken(); // 메인 서버 통신용 Bearer 토큰
-      final uri = Uri.parse('${AuthService.baseUrl}/api/food/analyze');
-      
+      final token = await AuthService.getAccessToken();
+      final uri = Uri.parse('${AuthService.baseUrl}/food/analyze');
+
       final request = http.MultipartRequest('POST', uri)
         ..headers['Authorization'] = 'Bearer $token'
-        ..files.add(await http.MultipartFile.fromPath('image', imageFile.path));
-        
-      final streamedResponse = await request.send();
-      final response = await http.Response.fromStream(streamedResponse);
+        ..files.add(await http.MultipartFile.fromPath(
+          'image',
+          imageFile.path,
+          contentType: MediaType('image', 'jpeg'), // 명시적으로 MIME 타입 지정 (자동감지 실패 방지)
+        ));
+
+      final streamed = await request.send().timeout(const Duration(seconds: 30));
+      final response = await http.Response.fromStream(streamed);
       final decoded = jsonDecode(response.body) as Map<String, dynamic>;
-      
-      if (response.statusCode == 200 && decoded['success'] == true) {
-        final List<dynamic> resultsJson = decoded['data']['results'];
-        final aiResults = resultsJson.map((json) => AiResult(
-          id: DateTime.now().millisecondsSinceEpoch, // 임시 ID
-          foodName: json['foodName'],
-          confidence: json['confidence'],
-          serving: json['serving'],
-          kcal: json['kcal'],
-          isTopResult: json['confidence'] >= 90, // 예시 로직
-        )).toList();
-        
-        return {'success': true, 'data': aiResults};
+
+      // 202 Accepted + success:true
+      if ((response.statusCode == 202 || response.statusCode == 200) &&
+          decoded['success'] == true) {
+        final data = decoded['data'] as Map<String, dynamic>;
+        final aiLogId = (data['ai_log_id'] as num).toInt();
+        return {'success': true, 'aiLogId': aiLogId};
       } else {
-        return {'success': false, 'message': decoded['message'] ?? '분석 실패'};
+        return {
+          'success': false,
+          'message': decoded['message'] ?? '이미지 업로드에 실패했어요.',
+        };
       }
+    } on TimeoutException {
+      return {'success': false, 'message': '서버 응답이 너무 늦어요. 잠시 후 다시 시도해주세요.'};
     } catch (e) {
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
-    
+  }
 
-    // --- 임시 목업(Mock) 구역 ---
-    // await Future.delayed(const Duration(milliseconds: 1500));
-    
-    // // 명세에 작성된 예시 데이터 전달
-    // final mockResults = [
-    //   AiResult(id: 1, foodName: '제육볶음', confidence: 98, serving: '1인분', kcal: 450, isTopResult: true),
-    //   AiResult(id: 2, foodName: '오징어볶음', confidence: 85, serving: '1인분', kcal: 410, isTopResult: false),
-    // ];
-    
-    // return {'success': true, 'data': mockResults};
+  // ── 2단계-A: SSE 구독으로 결과 수신 ────────────────────────────────────────
+  /// GET /food/analyze/{aiLogId}/subscribe
+  /// 성공 시 `List<AiResult>` 반환 (candidates 파싱)
+  /// 실패 시 null 반환 → 폴링으로 폴백
+  static Future<List<AiResult>?> subscribeAnalysisResult(int aiLogId) async {
+    try {
+      final token = await AuthService.getAccessToken();
+      final uri = Uri.parse(
+        '${AuthService.baseUrl}/food/analyze/$aiLogId/subscribe',
+      );
+
+      final request = http.Request('GET', uri)
+        ..headers['Authorization'] = 'Bearer $token'
+        ..headers['Accept'] = 'text/event-stream'
+        ..headers['Cache-Control'] = 'no-cache';
+
+      // SSE 연결 (서버 최대 3분 유지 명세 반영, 70초 후 폴링으로 폴백)
+      final client = http.Client();
+      try {
+        final streamed = await client
+            .send(request)
+            .timeout(const Duration(seconds: 10)); // 연결 자체 실패는 빠르게 감지
+
+        // 스트림이 열리기 전 에러(인증 실패 등)는 JSON으로 응답됨
+        if (streamed.statusCode != 200) {
+          client.close();
+          return null;
+        }
+
+        final completer = Completer<List<AiResult>?>();
+        StringBuffer buffer = StringBuffer();
+
+        late StreamSubscription<List<int>> sub;
+        sub = streamed.stream.listen(
+          (chunk) {
+            final text = utf8.decode(chunk);
+            buffer.write(text);
+            final raw = buffer.toString();
+
+            // SSE 이벤트 파싱: "event: analysis-complete\ndata: {...}\n\n"
+            final lines = raw.split('\n');
+            String? eventName;
+            for (final line in lines) {
+              if (line.startsWith('event:')) {
+                eventName = line.substring('event:'.length).trim();
+              } else if (line.startsWith('data:') &&
+                  eventName == 'analysis-complete') {
+                final jsonStr = line.substring('data:'.length).trim();
+                try {
+                  final data = jsonDecode(jsonStr) as Map<String, dynamic>;
+                  final results = _parseCandidates(data);
+                  if (!completer.isCompleted) {
+                    completer.complete(results);
+                    sub.cancel();
+                    client.close();
+                  }
+                } catch (_) {
+                  // JSON 파싱 실패 시 무시하고 계속 수신
+                }
+              }
+            }
+          },
+          onDone: () {
+            if (!completer.isCompleted) completer.complete(null);
+            client.close();
+          },
+          onError: (_) {
+            if (!completer.isCompleted) completer.complete(null);
+            client.close();
+          },
+          cancelOnError: true,
+        );
+
+        return await completer.future
+            .timeout(const Duration(seconds: 70), onTimeout: () {
+          sub.cancel();
+          client.close();
+          return null; // 시간 초과 시 폴링으로 폴백
+        });
+      } catch (_) {
+        client.close();
+        return null;
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ── 2단계-B: 폴링으로 결과 조회 ────────────────────────────────────────────
+  /// GET /food/analyze/{aiLogId}
+  /// PROCESSING 상태면 2초 간격으로 최대 90초 재시도
+  /// 성공 시 `List<AiResult>`, 실패 시 null
+  static Future<List<AiResult>?> pollAnalysisResult(int aiLogId) async {
+    const maxWaitSecs = 60; // 최대 60초 대기
+    const intervalSecs = 3;
+    int elapsed = 0;
+
+    while (elapsed < maxWaitSecs) {
+      final result = await _fetchAnalysisResult(aiLogId);
+      if (result != null) return result; // SUCCESS 또는 시스템 에러(빈리스트)
+      await Future.delayed(const Duration(seconds: intervalSecs));
+      elapsed += intervalSecs;
+    }
+    return null;
+  }
+
+  /// 단일 GET /food/analyze/{aiLogId} 호출
+  /// PROCESSING이면 null 반환 (재시도 신호)
+  /// SUCCESS면 `List<AiResult>` 반환
+  static Future<List<AiResult>?> _fetchAnalysisResult(int aiLogId) async {
+    try {
+      final token = await AuthService.getAccessToken();
+      final uri = Uri.parse('${AuthService.baseUrl}/food/analyze/$aiLogId');
+      final response = await http.get(
+        uri,
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 15));
+
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+
+      // 서버 에러응답(에러코드 3xxx 등) 시 빈 리스트로 즉시 종료
+      if (decoded['success'] != true) return [];
+
+      final data = decoded['data'] as Map<String, dynamic>;
+      final status = data['analysis_status'] as String?;
+
+      if (status == 'SUCCESS') {
+        return _parseCandidates(data);
+      }
+      if (status == 'FAILED' || status == 'CANCELED') {
+        return []; // 실패/취소 시용 모든 재시도 없이 즉시 종료
+      }
+      // PROCESSING → null 반환 → 재시도
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ── 최종 진입점: 이미지 업로드 후 SSE → 폴링 순으로 결과 획득 ─────────────
+  /// camera_screen에서 호출하는 메인 함수
+  /// 성공: `{ 'success': true, 'data': List<AiResult> }`
+  /// 실패: `{ 'success': false, 'message': String }`
+  static Future<Map<String, dynamic>> analyzeFoodImage(File imageFile) async {
+    // 1단계: 이미지 업로드
+    final uploadResult = await uploadFoodImage(imageFile);
+    if (uploadResult['success'] != true) {
+      return uploadResult; // 업로드 실패
+    }
+    final int aiLogId = uploadResult['aiLogId'] as int;
+
+    // 2단계-A: SSE 구독 시도
+    List<AiResult>? results = await subscribeAnalysisResult(aiLogId);
+
+    // SSE 실패 시 2단계-B: 폴링 폴백
+    results ??= await pollAnalysisResult(aiLogId);
+
+    if (results == null) {
+      return {'success': false, 'message': '분석 결과를 받아오지 못했어요. 잠시 후 다시 시도해주세요.'};
+    }
+    if (results.isEmpty) {
+      return {'success': false, 'message': '음식 분석에 실패했어요.'};
+    }
+
+    return {'success': true, 'data': results};
+  }
+
+  // ── 헬퍼: candidates 파싱 ─────────────────────────────────────────────────
+  static List<AiResult> _parseCandidates(Map<String, dynamic> data) {
+    final candidatesJson = data['candidates'] as List<dynamic>? ?? [];
+    return candidatesJson
+        .map((c) => AiResult.fromJson(c as Map<String, dynamic>))
+        .toList();
   }
 }
