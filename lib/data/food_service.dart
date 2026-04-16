@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'auth_service.dart';
 import 'models.dart';
@@ -21,19 +22,32 @@ class FoodService {
   /// 실패 시 { 'success': false, 'message': String } 반환
   static Future<Map<String, dynamic>> uploadFoodImage(File imageFile) async {
     try {
+      debugPrint('🔵 [FoodService] uploadFoodImage 시작');
+      debugPrint('🔵 [FoodService] 파일 경로: ${imageFile.path}');
+      debugPrint('🔵 [FoodService] 파일 존재: ${await imageFile.exists()}');
+      debugPrint('🔵 [FoodService] 파일 크기: ${await imageFile.length()} bytes');
+
       final token = await AuthService.getAccessToken();
+      debugPrint('🔵 [FoodService] 토큰: ${token?.substring(0, 20) ?? "NULL"}...');
+
       final uri = Uri.parse('${AuthService.baseUrl}/food/analyze');
+      debugPrint('🔵 [FoodService] 요청 URL: $uri');
 
       final request = http.MultipartRequest('POST', uri)
         ..headers['Authorization'] = 'Bearer $token'
         ..files.add(await http.MultipartFile.fromPath(
           'image',
           imageFile.path,
-          contentType: MediaType('image', 'jpeg'), // 명시적으로 MIME 타입 지정 (자동감지 실패 방지)
+          contentType: MediaType('image', 'jpeg'),
         ));
+      debugPrint('🔵 [FoodService] MultipartRequest 생성 완료, send() 호출...');
 
       final streamed = await request.send().timeout(const Duration(seconds: 30));
+      debugPrint('🔵 [FoodService] send() 완료, statusCode: ${streamed.statusCode}');
+
       final response = await http.Response.fromStream(streamed);
+      debugPrint('🔵 [FoodService] 응답 body: ${response.body}');
+
       final decoded = jsonDecode(response.body) as Map<String, dynamic>;
 
       // 202 Accepted + success:true
@@ -41,16 +55,20 @@ class FoodService {
           decoded['success'] == true) {
         final data = decoded['data'] as Map<String, dynamic>;
         final aiLogId = (data['ai_log_id'] as num).toInt();
+        debugPrint('🟢 [FoodService] 업로드 성공! aiLogId: $aiLogId');
         return {'success': true, 'aiLogId': aiLogId};
       } else {
+        debugPrint('🔴 [FoodService] 업로드 실패: ${decoded['message']}');
         return {
           'success': false,
           'message': decoded['message'] ?? '이미지 업로드에 실패했어요.',
         };
       }
     } on TimeoutException {
+      debugPrint('🔴 [FoodService] 타임아웃 발생 (30초 초과)');
       return {'success': false, 'message': '서버 응답이 너무 늦어요. 잠시 후 다시 시도해주세요.'};
     } catch (e) {
+      debugPrint('🔴 [FoodService] 예외 발생: $e');
       return {'success': false, 'message': '네트워크 오류가 발생했습니다.'};
     }
   }
