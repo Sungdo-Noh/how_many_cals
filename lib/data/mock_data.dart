@@ -1,320 +1,397 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// MockData  ·  Static placeholder data
-// ─────────────────────────────────────────────────────────────────────────────
 import 'models.dart';
+import 'user_data_service.dart';
 
 abstract final class MockData {
-  // ── WeekDays ──────────────────────────────────────────────────────────────
-  static const List<WeekDay> weekDays = [
-    WeekDay(dayLabel: '월', date: 17, isToday: false),
-    WeekDay(dayLabel: '화', date: 18, isToday: false),
-    WeekDay(dayLabel: '수', date: 19, isToday: false),
-    WeekDay(dayLabel: '목', date: 20, isToday: false),
-    WeekDay(dayLabel: '금', date: 21, isToday: false),
-    WeekDay(dayLabel: '토', date: 22, isToday: false),
-    WeekDay(dayLabel: '일', date: 23, isToday: true),
-  ];
+  static const UserInfo initialUserInfo = UserInfo(
+    nickname: '김민서',
+    currentWeight: 65.9,
+    goalWeight: 64.5,
+    dailyTargetKcal: 2050,
+    goal: '촬영 전까지 체지방 1.5kg 감량',
+    goalDurationWeeks: 8,
+    height: 168,
+    activityLevel: '보통 활동',
+    gender: '여성',
+    age: 24,
+    dietInterests: ['고단백 식단', '간편 도시락', '저당 간식'],
+    email: 'minseo.kim@example.com',
+  );
 
-  // ── DayData map (date → data) ─────────────────────────────────────────────
-  static const Map<int, DayData> dayData = {
-    17: DayData(
-      kcal: 135,
-      targetKcal: 2263,
-      carb: 18,
-      protein: 9,
-      fat: 4,
-      meals: [MealEntry(mealType: '점심', foodName: '샐러드', kcal: 135)],
-    ),
-    18: DayData(
-      kcal: 354,
-      targetKcal: 2263,
-      carb: 45,
-      protein: 22,
-      fat: 8,
-      meals: [
-        MealEntry(mealType: '아침', foodName: '그릭 요거트', kcal: 120),
-        MealEntry(mealType: '점심', foodName: '닭가슴살 샐러드', kcal: 234),
-      ],
-    ),
-    19: DayData(
-      kcal: 0,
-      targetKcal: 2263,
-      carb: 0,
-      protein: 0,
-      fat: 0,
-      meals: [],
-    ),
-    20: DayData(
-      kcal: 2390,
-      targetKcal: 2263,
-      carb: 280,
-      protein: 120,
-      fat: 85,
-      meals: [
-        MealEntry(mealType: '아침', foodName: '토스트', kcal: 300),
-        MealEntry(mealType: '점심', foodName: '삼겹살 2인분', kcal: 1200),
-        MealEntry(mealType: '저녁', foodName: '치킨 반 마리', kcal: 890),
-      ],
-    ),
-    21: DayData(
-      kcal: 1980,
-      targetKcal: 2263,
-      carb: 230,
-      protein: 95,
-      fat: 72,
-      meals: [
-        MealEntry(mealType: '아침', foodName: '시리얼', kcal: 380),
-        MealEntry(mealType: '점심', foodName: '비빔밥', kcal: 680),
-        MealEntry(mealType: '저녁', foodName: '된장찌개 정식', kcal: 920),
-      ],
-    ),
-    22: DayData(
-      kcal: 0,
-      targetKcal: 2263,
-      carb: 0,
-      protein: 0,
-      fat: 0,
-      meals: [],
-    ),
-    23: DayData(
-      kcal: 358,
-      targetKcal: 3263,
-      carb: 51,
-      protein: 13,
-      fat: 15,
-      meals: [
-        MealEntry(mealType: '아침', foodName: '그릭 요거트', kcal: 198),
-        MealEntry(mealType: '점심', foodName: '김치볶음밥', kcal: 160),
-      ],
-    ),
-  };
-
-  // ── Macro targets ─────────────────────────────────────────────────────────
-  static const int macroTargetCarb = 367;
-  static const int macroTargetProtein = 245;
-  static const int macroTargetFat = 91;
-
-  // ── Weight data ───────────────────────────────────────────────────────────
-  static const List<WeightEntry> dailyWeightData = [
-    WeightEntry(date: '03.08', weight: 70.2),
-    WeightEntry(date: '03.09', weight: 70.0),
-    WeightEntry(date: '03.10', weight: 70.5),
-    WeightEntry(date: '03.11', weight: 70.1),
-    WeightEntry(date: '03.12', weight: 70.3),
-    WeightEntry(date: '03.13', weight: 69.8),
-    WeightEntry(date: '03.14', weight: 70.0),
-  ];
-  static const List<WeightEntry> monthlyWeightData = [
-    WeightEntry(date: '10월', weight: 72.8),
-    WeightEntry(date: '11월', weight: 72.1),
-    WeightEntry(date: '12월', weight: 71.5),
-    WeightEntry(date: '01월', weight: 71.0),
-    WeightEntry(date: '02월', weight: 70.5),
-    WeightEntry(date: '03월', weight: 70.0),
-  ];
-  static const double goalWeight = 75.0;
-
-  // ── Meal recommendations ──────────────────────────────────────────────────
   static const List<MealRecommendation> recommendations = [
     MealRecommendation(
       id: 1,
       mealType: '아침',
-      emoji: '🥗',
-      foods: ['그릭 요거트 150g', '바나나 1개', '견과류 한 줌'],
+      emoji: '🥣',
+      foods: ['그릭 요거트 볼', '블루베리', '아몬드'],
       kcal: 340,
-      carb: 38,
-      protein: 18,
-      fat: 12,
+      carb: 32,
+      protein: 23,
+      fat: 11,
       color: 0xFF4CAF50,
     ),
     MealRecommendation(
       id: 2,
       mealType: '점심',
       emoji: '🍱',
-      foods: ['닭가슴살 200g', '현미밥 150g', '샐러드'],
-      kcal: 520,
-      carb: 55,
-      protein: 45,
-      fat: 8,
+      foods: ['닭가슴살 도시락', '현미밥', '구운 채소'],
+      kcal: 540,
+      carb: 56,
+      protein: 42,
+      fat: 12,
       color: 0xFF42A5F5,
     ),
     MealRecommendation(
       id: 3,
       mealType: '저녁',
-      emoji: '🐟',
-      foods: ['연어 스테이크 150g', '브로콜리 200g', '고구마 100g'],
-      kcal: 480,
-      carb: 35,
-      protein: 38,
-      fat: 18,
+      emoji: '🥗',
+      foods: ['연어 샐러드', '고구마', '발사믹 드레싱'],
+      kcal: 470,
+      carb: 34,
+      protein: 37,
+      fat: 19,
       color: 0xFF7E57C2,
     ),
     MealRecommendation(
       id: 4,
       mealType: '간식',
-      emoji: '🍎',
-      foods: ['아몬드 20g', '사과 1/2개'],
-      kcal: 195,
-      carb: 18,
-      protein: 5,
-      fat: 10,
+      emoji: '🍊',
+      foods: ['프로틴바', '귤 2개'],
+      kcal: 210,
+      carb: 24,
+      protein: 12,
+      fat: 8,
       color: 0xFFFF8F00,
     ),
   ];
 
-  // ── Camera AI results (사용 중단 예정 - 실서버 전환 완료) ────────────────────
-  static const List<AiResult> aiResults = [
-    AiResult(
-      id: 1,
-      foodName: '김치볶음밥',
-      confidence: 0.93,
-      serving: '1공기',
-      kcal: 520,
-      isTopResult: true,
-    ),
-    AiResult(
-      id: 2,
-      foodName: '오므라이스',
-      confidence: 0.04,
-      serving: '1인분',
-      kcal: 480,
-      isTopResult: false,
-    ),
-    AiResult(
-      id: 3,
-      foodName: '볶음밥',
-      confidence: 0.02,
-      serving: '1인분',
-      kcal: 465,
-      isTopResult: false,
-    ),
-    AiResult(id: 4, foodName: '직접 입력', isTopResult: false),
-  ];
+  static HomeDashboardData homeDashboard([DateTime? selectedDate]) {
+    final current = selectedDate ?? DateTime.now();
+    final weekDays = _mockWeekDays(current);
+    return HomeDashboardData(
+      weekDays: weekDays,
+      dayData: _mockDayData(),
+      macroTargetCarb: 256,
+      macroTargetProtein: 103,
+      macroTargetFat: 68,
+    );
+  }
 
-  // ── Manual food list ──────────────────────────────────────────────────────
-  static const List<ManualFood> manualFoods = [
-    ManualFood(
-      id: 1,
-      name: '김치볶음밥',
-      kcal: 520,
-      carb: 70,
-      protein: 15,
-      fat: 18,
-      unit: '1공기',
-    ),
-    ManualFood(
-      id: 2,
-      name: '비빔밥',
-      kcal: 490,
-      carb: 75,
-      protein: 18,
-      fat: 12,
-      unit: '1인분',
-    ),
-    ManualFood(
-      id: 3,
-      name: '된장찌개',
-      kcal: 180,
-      carb: 12,
-      protein: 14,
-      fat: 7,
-      unit: '1그릇',
-    ),
-    ManualFood(
-      id: 4,
-      name: '삼겹살',
-      kcal: 395,
-      carb: 0,
-      protein: 17,
-      fat: 35,
-      unit: '100g',
-    ),
-    ManualFood(
-      id: 5,
-      name: '닭가슴살',
-      kcal: 165,
-      carb: 0,
-      protein: 31,
-      fat: 3,
-      unit: '100g',
-    ),
-    ManualFood(
-      id: 6,
-      name: '바나나',
-      kcal: 89,
-      carb: 23,
-      protein: 1,
-      fat: 0,
-      unit: '1개',
-    ),
-    ManualFood(
-      id: 7,
-      name: '그릭 요거트',
-      kcal: 130,
-      carb: 8,
-      protein: 15,
-      fat: 4,
-      unit: '150g',
-    ),
-    ManualFood(
-      id: 8,
-      name: '현미밥',
-      kcal: 310,
-      carb: 66,
-      protein: 6,
-      fat: 2,
-      unit: '200g',
-    ),
-    ManualFood(
-      id: 9,
-      name: '샐러드',
-      kcal: 95,
-      carb: 8,
-      protein: 4,
-      fat: 5,
-      unit: '1인분',
-    ),
-    ManualFood(
-      id: 10,
-      name: '달걀 프라이',
-      kcal: 90,
-      carb: 0,
-      protein: 6,
-      fat: 7,
-      unit: '1개',
-    ),
-  ];
+  static WeightDashboardData get weightDashboard {
+    const dailyWeights = [
+      WeightEntry(date: '05.07', weight: 66.8),
+      WeightEntry(date: '05.08', weight: 66.5),
+      WeightEntry(date: '05.09', weight: 66.4),
+      WeightEntry(date: '05.10', weight: 66.7),
+      WeightEntry(date: '05.11', weight: 66.2),
+      WeightEntry(date: '05.12', weight: 66.0),
+      WeightEntry(date: '05.13', weight: 65.9),
+    ];
 
-  // ── Calorie stats (for StatsScreen) ──────────────────────────────────────
-  static const List<Map<String, dynamic>> calorieStats = [
-    {'date': '03.08', 'kcal': 135},
-    {'date': '03.09', 'kcal': 354},
-    {'date': '03.10', 'kcal': 0},
-    {'date': '03.11', 'kcal': 2390},
-    {'date': '03.12', 'kcal': 1980},
-    {'date': '03.13', 'kcal': 0},
-    {'date': '03.14', 'kcal': 358},
-  ];
-  static const int dailyGoalKcal = 2263;
+    const monthlyWeights = [
+      WeightEntry(date: '12월', weight: 69.2),
+      WeightEntry(date: '01월', weight: 68.5),
+      WeightEntry(date: '02월', weight: 67.8),
+      WeightEntry(date: '03월', weight: 67.0),
+      WeightEntry(date: '04월', weight: 66.4),
+      WeightEntry(date: '05월', weight: 65.9),
+    ];
 
-  // ── Initial user info ─────────────────────────────────────────────────────
-  static const UserInfo initialUserInfo = UserInfo(
-    nickname: '노동도',
-    currentWeight: 70.0,
-    goalWeight: 75.0,
-    dailyTargetKcal: 2263,
-    height: 175.0,
-    activityLevel: '3단계 (보통)',
-    gender: '남성',
-    email: 'user@email.com',
-  );
+    return const WeightDashboardData(
+      summary: WeightSummary(
+        currentWeight: 65.9,
+        goalWeight: 64.5,
+        startWeight: 66.8,
+      ),
+      dailyWeights: dailyWeights,
+      monthlyWeights: monthlyWeights,
+    );
+  }
 
-  static const List<String> quickCategories = [
-    '자주 먹는 음식',
-    '아침 식사',
-    '점심 식사',
-    '저녁 식사',
-  ];
+  static List<WeekDay> _mockWeekDays(DateTime current) {
+    final base = DateTime(current.year, current.month, current.day);
+    final dates = List.generate(
+      7,
+      (index) => base.subtract(Duration(days: 6 - index)),
+    );
+    const labels = ['월', '화', '수', '목', '금', '토', '일'];
 
-  static const List<double> servingOptions = [0.5, 1.0, 1.5, 2.0];
+    return dates.map((date) {
+      final today = date.year == base.year &&
+          date.month == base.month &&
+          date.day == base.day;
+      return WeekDay(
+        dayLabel: labels[date.weekday - 1],
+        date: date.day,
+        isToday: today,
+        dateTime: date,
+      );
+    }).toList();
+  }
+
+  static Map<int, DayData> _mockDayData() {
+    return {
+      7: const DayData(
+        kcal: 1680,
+        targetKcal: 2050,
+        carb: 162,
+        protein: 111,
+        fat: 56,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '그릭 요거트 볼',
+            kcal: 320,
+            carb: 28,
+            protein: 22,
+            fat: 10,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '연어 포케',
+            kcal: 610,
+            carb: 58,
+            protein: 36,
+            fat: 23,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '두부 샐러드',
+            kcal: 520,
+            carb: 34,
+            protein: 40,
+            fat: 20,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '카페라떼',
+            kcal: 230,
+            carb: 42,
+            protein: 13,
+            fat: 3,
+          ),
+        ],
+      ),
+      8: const DayData(
+        kcal: 2050,
+        targetKcal: 2050,
+        carb: 244,
+        protein: 118,
+        fat: 63,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '에그 샌드위치',
+            kcal: 430,
+            carb: 41,
+            protein: 24,
+            fat: 18,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '닭가슴살 비빔밥',
+            kcal: 690,
+            carb: 79,
+            protein: 41,
+            fat: 21,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '소고기 숙주볶음',
+            kcal: 610,
+            carb: 38,
+            protein: 43,
+            fat: 26,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '프로틴 쿠키',
+            kcal: 320,
+            carb: 86,
+            protein: 10,
+            fat: 8,
+          ),
+        ],
+      ),
+      9: const DayData(
+        kcal: 2480,
+        targetKcal: 2050,
+        carb: 286,
+        protein: 104,
+        fat: 103,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '아이스 바닐라라떼 + 베이글',
+            kcal: 540,
+            carb: 76,
+            protein: 17,
+            fat: 19,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '크림 파스타',
+            kcal: 830,
+            carb: 92,
+            protein: 28,
+            fat: 39,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '반반 치킨',
+            kcal: 860,
+            carb: 54,
+            protein: 45,
+            fat: 42,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '아이스크림 컵',
+            kcal: 250,
+            carb: 64,
+            protein: 14,
+            fat: 3,
+          ),
+        ],
+      ),
+      10: const DayData(
+        kcal: 1320,
+        targetKcal: 2050,
+        carb: 121,
+        protein: 92,
+        fat: 39,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '바나나 1개',
+            kcal: 105,
+            carb: 27,
+            protein: 1,
+            fat: 0,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '브런치 샐러드 플레이트',
+            kcal: 540,
+            carb: 42,
+            protein: 31,
+            fat: 23,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '샤브샤브',
+            kcal: 520,
+            carb: 34,
+            protein: 46,
+            fat: 14,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '아메리카노',
+            kcal: 5,
+            carb: 0,
+            protein: 0,
+            fat: 0,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '구운계란 2개',
+            kcal: 150,
+            carb: 18,
+            protein: 14,
+            fat: 2,
+          ),
+        ],
+      ),
+      11: const DayData(
+        kcal: 0,
+        targetKcal: 2050,
+        carb: 0,
+        protein: 0,
+        fat: 0,
+        meals: [],
+      ),
+      12: const DayData(
+        kcal: 1895,
+        targetKcal: 2050,
+        carb: 201,
+        protein: 126,
+        fat: 57,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '오트밀 프로틴죽',
+            kcal: 350,
+            carb: 44,
+            protein: 24,
+            fat: 9,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '터키 샌드위치 세트',
+            kcal: 575,
+            carb: 61,
+            protein: 35,
+            fat: 17,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '제육쌈밥',
+            kcal: 720,
+            carb: 58,
+            protein: 46,
+            fat: 27,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '단백질 쉐이크',
+            kcal: 250,
+            carb: 38,
+            protein: 21,
+            fat: 4,
+          ),
+        ],
+      ),
+      13: const DayData(
+        kcal: 1540,
+        targetKcal: 2050,
+        carb: 176,
+        protein: 101,
+        fat: 46,
+        meals: [
+          MealEntry(
+            mealType: '아침',
+            foodName: '사과 + 삶은 달걀 2개',
+            kcal: 240,
+            carb: 24,
+            protein: 14,
+            fat: 10,
+          ),
+          MealEntry(
+            mealType: '점심',
+            foodName: '불고기 덮밥',
+            kcal: 710,
+            carb: 78,
+            protein: 34,
+            fat: 28,
+          ),
+          MealEntry(
+            mealType: '간식',
+            foodName: '요거트 스무디',
+            kcal: 190,
+            carb: 31,
+            protein: 8,
+            fat: 3,
+          ),
+          MealEntry(
+            mealType: '저녁',
+            foodName: '닭가슴살 샐러드',
+            kcal: 400,
+            carb: 22,
+            protein: 45,
+            fat: 5,
+          ),
+        ],
+      ),
+    };
+  }
 }

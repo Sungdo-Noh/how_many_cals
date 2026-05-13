@@ -1,9 +1,17 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 import '../data/auth_service.dart';
 import '../tokens/app_colors.dart';
-// Note: AppTypography or AppSpacing might not be exported safely if we haven't read them all, 
-// so I'll use standard text styles customized with AppColors to be safe.
+import '../tokens/app_spacing.dart';
+import '../tokens/app_typography.dart';
+import '../widgets/common/app_button.dart';
+import '../widgets/common/app_card.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -16,245 +24,331 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+  final AppLinks _appLinks = AppLinks();
 
-  bool _isLoginMode = true;
   bool _isLoading = false;
+  StreamSubscription<Uri>? _linkSubscription;
 
-  void _toggleMode() {
-    setState(() {
-      _isLoginMode = !_isLoginMode;
-      _formKey.currentState?.reset();
-      _emailController.clear();
-      _passwordController.clear();
-    });
-  }
-
-  Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-
-    setState(() {
-      _isLoading = true;
-    });
-
-    final email = _emailController.text.trim();
-    final password = _passwordController.text;
-
-    Map<String, dynamic> result;
-    if (_isLoginMode) {
-      result = await AuthService.signIn(email: email, password: password);
-    } else {
-      result = await AuthService.signUp(email: email, password: password);
-    }
-
-    if (!mounted) return;
-
-    setState(() {
-      _isLoading = false;
-    });
-
-    if (result['success'] == true) {
-      // Navigate to home
-      context.go('/');
-    } else {
-      // Show Error SnackBar
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result['message']),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-    }
+  @override
+  void initState() {
+    super.initState();
+    _bindSocialLoginCallbacks();
   }
 
   @override
   void dispose() {
+    _linkSubscription?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _isLoading = true);
+
+    final result = await AuthService.signIn(
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+    );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (result['success'] == true) {
+      context.go('/');
+      return;
+    }
+
+    _showSnack(
+      result['message'] as String? ??
+          '로그인에 실패했어요.',
+    );
+  }
+
+  Future<void> _bindSocialLoginCallbacks() async {
+    try {
+      final initialUri = await _appLinks.getInitialLink();
+      if (initialUri != null) {
+        await _handleSocialCallback(initialUri);
+      }
+    } catch (_) {}
+
+    _linkSubscription = _appLinks.uriLinkStream.listen(_handleSocialCallback);
+  }
+
+  Future<void> _handleSocialCallback(Uri uri) async {
+    if (!AuthService.isAuthCallback(uri) || !mounted) return;
+
+    setState(() => _isLoading = true);
+    final result = await AuthService.handleSocialCallback(uri);
+    if (!mounted) return;
+
+    setState(() => _isLoading = false);
+    if (result['success'] == true) {
+      final profile = await AuthService.fetchProfile();
+      if (!mounted) {
+        return;
+      }
+      if (AuthService.hasCompletedProfile(profile)) {
+        context.go('/');
+      } else {
+        context.go('/onboarding?skipAccount=1');
+      }
+      return;
+    }
+
+    _showSnack(
+      result['message'] as String? ??
+          '소셜 로그인에 실패했어요.',
+    );
+  }
+
+  Future<void> _startSocialLogin(SocialProvider provider) async {
+    if (_isLoading) return;
+
+    setState(() => _isLoading = true);
+    final launched = await launchUrl(
+      AuthService.getSocialLoginUri(provider),
+      mode: LaunchMode.externalApplication,
+    );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (!launched) {
+      _showSnack('소셜 로그인 화면을 열 수 없어요.');
+    }
+  }
+
+  void _showSnack(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: AppColors.danger),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.surface,
+      backgroundColor: AppColors.background,
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
+            padding: const EdgeInsets.all(AppSpacing.screen),
             child: Form(
               key: _formKey,
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    '오칼몇',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                      letterSpacing: -1.0,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      onPressed: () => context.go('/welcome'),
+                      icon: const Icon(Icons.arrow_back_ios_new_rounded),
                     ),
-                    textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: AppSpacing.xl),
+                  Center(
+                    child: Container(
+                      width: 92,
+                      height: 92,
+                      padding: const EdgeInsets.all(AppSpacing.lg),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryTint,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Image.asset('assets/logo/logo.png'),
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
                   Text(
-                    _isLoginMode ? '다시 오신 것을 환영해요!' : '식단 관리를 시작해볼까요?',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      color: AppColors.textSecondary,
-                    ),
+                    '다시 만나 반가워요',
                     textAlign: TextAlign.center,
+                    style: AppTypography.h2.copyWith(color: AppColors.textPrimary),
                   ),
-                  const SizedBox(height: 48),
-
-                  // Email
-                  TextFormField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: InputDecoration(
-                      labelText: '이메일',
-                      hintText: 'test@example.com',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.borderMid),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.primary),
-                      ),
-                      filled: true,
-                      fillColor: AppColors.surfaceAlt,
-                    ),
-                    validator: (value) {
-                      if (value == null || value.trim().isEmpty) {
-                        return '이메일은 필수 입력 항목이에요.';
-                      }
-                      final regex = RegExp(r'^[^@]+@[^@]+\.[^@]+');
-                      if (!regex.hasMatch(value)) {
-                        return '올바른 이메일 형식으로 입력해주세요.';
-                      }
-                      return null;
-                    },
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    '오늘 기록도 편하게 이어가볼까요? 🙂',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.bodyMuted,
                   ),
-                  const SizedBox(height: 16),
-
-                  // Password
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: '비밀번호',
-                      hintText: '8~20자 영문+특수문자',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.borderMid),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(16.0),
-                        borderSide: const BorderSide(color: AppColors.primary),
-                      ),
-                      filled: true,
-                      fillColor: AppColors.surfaceAlt,
-                    ),
-                    validator: (value) {
-                      if (value == null || value.isEmpty) {
-                        return '비밀번호는 필수 입력 항목이에요.';
-                      }
-                      if (value.length < 8 || value.length > 20) {
-                        return '비밀번호는 8~20자로 설정해주세요.';
-                      }
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 32),
-
-                  // Submit Button
-                  SizedBox(
-                    height: 56,
-                    child: ElevatedButton(
-                      onPressed: _isLoading ? null : _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.surface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16.0),
-                        ),
-                        elevation: 0,
-                      ),
-                      child: _isLoading
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(AppColors.surface),
-                              ),
-                            )
-                          : Text(
-                              _isLoginMode ? '로그인' : '회원가입',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  
-                  // 테스트용 우회 버튼 (연두색)
-                  SizedBox(
-                    height: 56,
-                    child: ElevatedButton(
-                      onPressed: () => context.go('/'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primaryLight,
-                        foregroundColor: AppColors.primary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16.0),
-                        ),
-                        elevation: 0,
-                      ),
-                      child: const Text(
-                        '개발자용 로그인 건너뛰기',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Toggle Login/Signup
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        _isLoginMode ? '아직 회원이 아니신가요?' : '이미 계정이 있으신가요?',
-                        style: const TextStyle(color: AppColors.textSecondary),
-                      ),
-                      TextButton(
-                        onPressed: _toggleMode,
-                        child: Text(
-                          _isLoginMode ? '회원가입' : '로그인',
-                          style: const TextStyle(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.bold,
+                  const SizedBox(height: AppSpacing.xl),
+                  AppCard(
+                    shadow: false,
+                    child: Column(
+                      children: [
+                        TextFormField(
+                          controller: _emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: '이메일',
+                            hintText: 'you@example.com',
+                            prefixIcon: Icon(Icons.mail_outline_rounded),
                           ),
+                          validator: (value) {
+                            final email = value?.trim() ?? '';
+                            if (email.isEmpty) {
+                              return '이메일을 입력해주세요.';
+                            }
+                            if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email)) {
+                              return '이메일 형식을 확인해주세요.';
+                            }
+                            return null;
+                          },
                         ),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _passwordController,
+                          obscureText: true,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => _submit(),
+                          decoration: const InputDecoration(
+                            labelText: '비밀번호',
+                            prefixIcon: Icon(Icons.lock_outline_rounded),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return '비밀번호를 입력해주세요.';
+                            }
+                            if (value.length < 8) {
+                              return '비밀번호는 8자 이상이 필요해요.';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  AppButton(
+                    label: _isLoading
+                        ? '로그인 중이에요...'
+                        : '로그인',
+                    fullWidth: true,
+                    size: ButtonSize.lg,
+                    enabled: !_isLoading,
+                    onPressed: _submit,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AppButton(
+                    label: '개발용으로 바로 시작',
+                    variant: ButtonVariant.outline,
+                    fullWidth: true,
+                    enabled: !_isLoading,
+                    onPressed: () => context.go('/'),
+                  ),
+                  const SizedBox(height: AppSpacing.xxxl),
+                  const _DividerLabel(label: '또는'),
+                  const SizedBox(height: AppSpacing.lg),
+                  Text(
+                    '간편한 계정으로 바로 이어갈 수도 있어요',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.caption,
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: AppSpacing.lg,
+                    runSpacing: AppSpacing.md,
+                    children: [
+                      _SocialIconButton(
+                        provider: SocialProvider.kakao,
+                        enabled: !_isLoading,
+                        onPressed: () =>
+                            _startSocialLogin(SocialProvider.kakao),
+                      ),
+                      _SocialIconButton(
+                        provider: SocialProvider.google,
+                        enabled: !_isLoading,
+                        onPressed: () =>
+                            _startSocialLogin(SocialProvider.google),
+                      ),
+                      _SocialIconButton(
+                        provider: SocialProvider.naver,
+                        enabled: !_isLoading,
+                        onPressed: () =>
+                            _startSocialLogin(SocialProvider.naver),
                       ),
                     ],
                   ),
+                  const SizedBox(height: AppSpacing.xxl),
+                  TextButton(
+                    onPressed: () => context.go('/onboarding'),
+                    child: const Text('처음이라면 시작하기'),
+                  ),
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DividerLabel extends StatelessWidget {
+  final String label;
+
+  const _DividerLabel({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Expanded(child: Divider(color: AppColors.borderMid)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Text(label, style: AppTypography.caption),
+        ),
+        const Expanded(child: Divider(color: AppColors.borderMid)),
+      ],
+    );
+  }
+}
+
+class _SocialIconButton extends StatelessWidget {
+  final SocialProvider provider;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  const _SocialIconButton({
+    required this.provider,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final style = switch (provider) {
+      SocialProvider.kakao => (asset: 'assets/logo/social_kakao.svg'),
+      SocialProvider.google => (asset: 'assets/logo/social_google.svg'),
+      SocialProvider.naver => (asset: 'assets/logo/social_naver.svg'),
+    };
+
+    return Tooltip(
+      message: provider.label,
+      child: SizedBox(
+        width: 64,
+        height: 64,
+        child: Material(
+          color: enabled ? AppColors.surface : AppColors.surfacePressed,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: enabled ? onPressed : null,
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.borderMid),
+                boxShadow: enabled ? AppColors.cardShadow : null,
+              ),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Opacity(
+                opacity: enabled ? 1 : 0.55,
+                child: SvgPicture.asset(style.asset),
               ),
             ),
           ),

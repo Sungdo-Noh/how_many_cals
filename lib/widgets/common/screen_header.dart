@@ -1,13 +1,19 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// ScreenHeader  ·  Component: "ScreenHeader"
-// Figma: Frame Auto Layout row, height 56, surface bg, drop shadow
-// ─────────────────────────────────────────────────────────────────────────────
+/*
+  화면 상단 헤더(AppBar 대체/확장) 컴포넌트입니다.
+
+  - 타이틀/서브타이틀/좌측 leading/우측 actions를 지원합니다.
+  - 화면마다 AppBar 스타일이 흔들리지 않게 공통으로 씁니다.
+*/
+
 import 'package:flutter/material.dart';
 import '../../tokens/app_colors.dart';
+import '../../tokens/app_spacing.dart';
 import '../../tokens/app_typography.dart';
 
+/// 프로젝트 공통 상단 헤더 위젯(AppBar 역할).
 class ScreenHeader extends StatelessWidget implements PreferredSizeWidget {
   final String title;
+  final String? subtitle;
   final Widget? leading;
   final Widget? actions;
   final bool noBorder;
@@ -15,43 +21,57 @@ class ScreenHeader extends StatelessWidget implements PreferredSizeWidget {
   const ScreenHeader({
     super.key,
     required this.title,
+    this.subtitle,
     this.leading,
     this.actions,
     this.noBorder = false,
   });
 
   @override
-  Size get preferredSize => const Size.fromHeight(56);
+  Size get preferredSize => Size.fromHeight(subtitle == null ? 64 : 76);
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: 56,
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        boxShadow: noBorder
-            ? null
-            : [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 8, offset: const Offset(0, 2))],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: [
-          SizedBox(width: 36, child: leading),
-          Expanded(
-            child: Center(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontFamily: AppTypography.fontFamily,
-                  fontSize:   AppTypography.sizeTitle,
-                  fontWeight: AppTypography.bold,
-                  color:      AppColors.textPrimary,
-                ),
+    return SafeArea(
+      bottom: false,
+      child: Container(
+        height: preferredSize.height,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: noBorder
+              ? null
+              : const Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Row(
+          children: [
+            SizedBox(width: AppSpacing.minTap, child: leading),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: AppTypography.title,
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.caption,
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
-          SizedBox(width: 36, child: actions),
-        ],
+            SizedBox(width: AppSpacing.minTap, child: actions),
+          ],
+        ),
       ),
     );
   }

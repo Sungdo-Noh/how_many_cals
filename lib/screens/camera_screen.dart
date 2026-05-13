@@ -1,27 +1,39 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// CameraScreen
-// Frame: "Camera" — independent screen frame
-// Layers: CameraView / ResultView / ManualView
-// ─────────────────────────────────────────────────────────────────────────────
+/*
+  카메라/사진 업로드 및 AI 분석 결과 화면입니다.
+
+  전체 흐름:
+  1) 카메라로 촬영하거나 갤러리에서 선택
+  2) 이미지를 서버에 업로드하고 AI 분석 요청(FoodService)
+  3) 후보 결과 리스트를 보여주고(또는 수동 입력) 식단 기록으로 연결
+
+  - `_CameraMode`로 화면 상태를 전환합니다(camera/result/manual).
+  - 이미지 전처리(정사각 크롭/리사이즈)는 isolate에서 수행합니다.
+*/
+
 import 'dart:io';
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:camera/camera.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
-import '../data/mock_data.dart';
-import '../data/models.dart';
+import 'package:image_picker/image_picker.dart';
 import '../data/food_service.dart';
+import '../data/models.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
 import '../tokens/app_spacing.dart';
 import '../tokens/app_typography.dart';
 import '../widgets/common/app_button.dart';
 import '../widgets/common/app_card.dart';
+import '../widgets/common/macro_chip.dart';
 
 enum _CameraMode { camera, result, manual }
 
+const _servingOptions = [0.5, 1.0, 1.5, 2.0];
+const _manualCategories = ['전체'];
+const List<ManualFood> _manualFoods = [];
+
+/// 카메라 탭 중앙 버튼으로 진입하는 화면.
 class CameraScreen extends StatefulWidget {
   const CameraScreen({super.key});
 
@@ -29,6 +41,7 @@ class CameraScreen extends StatefulWidget {
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
+/// `CameraScreen`의 상태: 현재 모드와 선택된 이미지 파일을 관리합니다.
 class _CameraScreenState extends State<CameraScreen> {
   _CameraMode _mode = _CameraMode.camera;
   XFile? _imageFile;
@@ -36,66 +49,71 @@ class _CameraScreenState extends State<CameraScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.dark,
+      backgroundColor: _mode == _CameraMode.camera
+          ? AppColors.dark
+          : AppColors.background,
       body: switch (_mode) {
         _CameraMode.camera => _CameraView(
-          onShutter: (file) => setState(() {
+          onCaptured: (file) => setState(() {
             _imageFile = file;
             _mode = _CameraMode.result;
           }),
-          onSwitchManual: () => setState(() => _mode = _CameraMode.manual),
+          onManual: () => setState(() => _mode = _CameraMode.manual),
         ),
         _CameraMode.result => _ResultView(
           imageFile: _imageFile,
-          onBack: () => setState(() {
-            _mode = _CameraMode.camera;
+          onRetake: () => setState(() {
             _imageFile = null;
+            _mode = _CameraMode.camera;
           }),
+          onManual: () => setState(() => _mode = _CameraMode.manual),
         ),
         _CameraMode.manual => _ManualView(
-          onSwitchCamera: () => setState(() => _mode = _CameraMode.camera),
+          onCamera: () => setState(() => _mode = _CameraMode.camera),
         ),
       },
     );
   }
 }
 
-// ── Isolate Processing Function ─────────────────────────────────────────────
 Future<XFile> _processImageIsolate(String imagePath) async {
   final bytes = await File(imagePath).readAsBytes();
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return XFile(imagePath);
 
-  // 1:1 Crop from center
   final size = decoded.width < decoded.height ? decoded.width : decoded.height;
   final x = (decoded.width - size) ~/ 2;
   final y = (decoded.height - size) ~/ 2;
   final cropped = img.copyCrop(decoded, x: x, y: y, width: size, height: size);
-
-  // Resize to 160x160
   final resized = img.copyResize(cropped, width: 160, height: 160);
+  final outBytes = img.encodeJpg(resized, quality: 86);
+  final outPath =
+      '${Directory.systemTemp.path}/ocm_food_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-  final outBytes = img.encodeJpg(resized, quality: 85);
-  final tempDir = Directory.systemTemp;
-  final outPath = '${tempDir.path}/ai_crop_${DateTime.now().millisecondsSinceEpoch}.jpg';
-  
   await File(outPath).writeAsBytes(outBytes);
   return XFile(outPath);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// CameraView
-// ─────────────────────────────────────────────────────────────────────────────
-class _CameraView extends StatefulWidget {
-  final ValueChanged<XFile> onShutter;
-  final VoidCallback onSwitchManual;
+MealType _defaultMealTypeForNow() {
+  final hour = DateTime.now().hour;
+  if (hour < 11) return MealType.breakfast;
+  if (hour < 16) return MealType.lunch;
+  if (hour < 21) return MealType.dinner;
+  return MealType.snack;
+}
 
-  const _CameraView({required this.onShutter, required this.onSwitchManual});
+/// 카메라 프리뷰/촬영 UI를 담당하는 화면 조각.
+class _CameraView extends StatefulWidget {
+  final ValueChanged<XFile> onCaptured;
+  final VoidCallback onManual;
+
+  const _CameraView({required this.onCaptured, required this.onManual});
 
   @override
   State<_CameraView> createState() => _CameraViewState();
 }
 
+/// `_CameraView`의 상태: 카메라 컨트롤러 초기화/촬영/처리 로직을 관리합니다.
 class _CameraViewState extends State<_CameraView> {
   CameraController? _controller;
   bool _isCameraInitialized = false;
@@ -112,25 +130,25 @@ class _CameraViewState extends State<_CameraView> {
       final cameras = await availableCameras();
       if (cameras.isEmpty) return;
 
-      final backCamera = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
+      final camera = cameras.firstWhere(
+        (item) => item.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
 
-      _controller = CameraController(
-        backCamera,
+      final controller = CameraController(
+        camera,
         ResolutionPreset.high,
         enableAudio: false,
       );
+      await controller.initialize();
 
-      await _controller!.initialize();
-      if (mounted) {
-        setState(() {
-          _isCameraInitialized = true;
-        });
-      }
-    } catch (e) {
-      debugPrint('Camera init error: $e');
+      if (!mounted) return;
+      setState(() {
+        _controller = controller;
+        _isCameraInitialized = true;
+      });
+    } catch (error) {
+      debugPrint('Camera init error: $error');
     }
   }
 
@@ -146,11 +164,11 @@ class _CameraViewState extends State<_CameraView> {
 
     try {
       setState(() => _isProcessing = true);
-      final XFile file = await _controller!.takePicture();
-      final processedFile = await compute(_processImageIsolate, file.path);
-      widget.onShutter(processedFile);
-    } catch (e) {
-      debugPrint('Take picture error: $e');
+      final file = await _controller!.takePicture();
+      final processed = await compute(_processImageIsolate, file.path);
+      widget.onCaptured(processed);
+    } catch (error) {
+      debugPrint('Take picture error: $error');
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }
@@ -160,14 +178,13 @@ class _CameraViewState extends State<_CameraView> {
     if (_isProcessing) return;
     try {
       final picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      if (image != null) {
-        setState(() => _isProcessing = true);
-        final processedFile = await compute(_processImageIsolate, image.path);
-        widget.onShutter(processedFile);
-      }
-    } catch (e) {
-      debugPrint('Gallery picker error: $e');
+      final image = await picker.pickImage(source: ImageSource.gallery);
+      if (image == null) return;
+      setState(() => _isProcessing = true);
+      final processed = await compute(_processImageIsolate, image.path);
+      widget.onCaptured(processed);
+    } catch (error) {
+      debugPrint('Gallery picker error: $error');
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }
@@ -175,221 +192,109 @@ class _CameraViewState extends State<_CameraView> {
 
   @override
   Widget build(BuildContext context) {
+    final bottomSafePadding = MediaQuery.of(context).viewPadding.bottom;
+
     return Stack(
       children: [
-        // Camera Preview
-        if (_isCameraInitialized && _controller != null)
-          Positioned.fill(
-            child: CameraPreview(_controller!),
-          )
-        else
-          Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF2A2A2A), Color(0xFF1A1A1A), Color(0xFF2C2C2C)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-          ),
-        
-        // Processing Overlay
-        if (_isProcessing)
-          Positioned.fill(
-            child: Container(
-              color: Colors.black54,
-              child: const Center(
-                child: CircularProgressIndicator(color: AppColors.primary),
-              ),
-            ),
-          ),
-        
-        // Grid overlay
-        Opacity(
-          opacity: 0.08,
-          child: Container(
-            decoration: const BoxDecoration(
-              image: DecorationImage(
-                image: AssetImage('assets/images/grid.png'),
-                repeat: ImageRepeat.repeat,
-              ),
-            ),
-          ),
-        ),
-
-        // TopBar
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xl,
-                vertical: AppSpacing.md,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Image.asset('assets/logo/logo.png', width: 28, height: 28),
-                      const SizedBox(width: 8),
-                      const Text(
-                        '오칼몇',
-                        style: TextStyle(
-                          fontFamily: AppTypography.fontFamily,
-                          fontSize: AppTypography.sizeH2,
-                          fontWeight: AppTypography.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ],
-                  ),
-                  GestureDetector(
-                    onTap: () {
-                      if (context.canPop()) {
-                        context.pop();
-                      } else {
-                        context.go('/');
-                      }
-                    },
-                    child: const Icon(
-                      Icons.close,
-                      color: Colors.white,
-                      size: 22,
+        Positioned.fill(
+          child: _isCameraInitialized && _controller != null
+              ? CameraPreview(_controller!)
+              : const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Color(0xFF24332B), Color(0xFF111814)],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-        ),
-
-        // CropFrame
-        Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 330,
-                height: 330,
-                child: Stack(
-                  children: [
-                    // Corner brackets
-                    ...[
-                      Alignment.topLeft,
-                      Alignment.topRight,
-                      Alignment.bottomLeft,
-                      Alignment.bottomRight,
-                    ].map(
-                      (a) => Align(
-                        alignment: a,
-                        child: CustomPaint(
-                          size: const Size(28, 28),
-                          painter: _CornerPainter(alignment: a),
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
-              ),
-              const SizedBox(height: AppSpacing.xl),
-              Container(
+        ),
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.18),
+            ),
+          ),
+        ),
+        const _CameraTopBar(),
+        Center(
+          child: Container(
+            width: 306,
+            height: 306,
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.white, width: 2),
+              borderRadius: AppRadius.bXxl,
+            ),
+            child: Center(
+              child: Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 3,
+                  horizontal: 14,
+                  vertical: 8,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.black54,
+                  color: Colors.black.withValues(alpha: 0.45),
                   borderRadius: AppRadius.bFull,
                 ),
                 child: const Text(
-                  '음식을 네모 안에 맞춰주세요',
+                  '음식이 프레임 안에 오게 맞춰주세요',
                   style: TextStyle(
                     fontFamily: AppTypography.fontFamily,
-                    fontSize: AppTypography.sizeBase,
                     color: Colors.white,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         ),
-
-        // Controls
         Positioned(
-          bottom: 0,
           left: 0,
           right: 0,
-          child: Container(
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              AppSpacing.lg,
-              AppSpacing.xl,
-              AppSpacing.xl + MediaQuery.of(context).padding.bottom,
-            ),
-            decoration: const BoxDecoration(
-              color: AppColors.dark,
-              border: Border(top: BorderSide(color: Color(0x1AFFFFFF))),
-            ),
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.screen,
+                AppSpacing.lg,
+                AppSpacing.screen,
+                AppSpacing.xxxl + bottomSafePadding,
+              ),
+              decoration: const BoxDecoration(
+                color: AppColors.dark,
+                borderRadius: BorderRadius.vertical(top: AppRadius.xxl),
+              ),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Tab segment
-                  _TabSegment(active: '촬영', onSwitch: widget.onSwitchManual),
-                  const SizedBox(height: AppSpacing.xxl),
-                  // Shutter row
-                  Stack(
-                    alignment: Alignment.center,
+                  _ModeSwitch(activeCamera: true, onManual: widget.onManual),
+                  const SizedBox(height: AppSpacing.xl),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      // Gallery Left
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: GestureDetector(
-                          onTap: _pickGalleryImage,
-                          child: Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.15),
-                              borderRadius: AppRadius.bLg,
-                            ),
-                            child: const Icon(
-                              Icons.image_outlined,
-                              color: Colors.white,
-                              size: 22,
-                            ),
-                          ),
-                        ),
+                      _RoundToolButton(
+                        icon: Icons.photo_library_outlined,
+                        label: '갤러리',
+                        onTap: _pickGalleryImage,
                       ),
-                      // Shutter Center
-                      Align(
-                        alignment: Alignment.center,
-                        child: GestureDetector(
+                      Semantics(
+                        button: true,
+                        label: '촬영하기',
+                        child: InkWell(
                           onTap: _takePicture,
+                          borderRadius: AppRadius.bFull,
                           child: Container(
-                            width: 72,
-                            height: 72,
+                            width: 78,
+                            height: 78,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white, width: 4),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x4DFFFFFF),
-                                  blurRadius: 8,
-                                  spreadRadius: 2,
-                                ),
-                                BoxShadow(
-                                  color: Color(0x66000000),
-                                  blurRadius: 24,
-                                  offset: Offset(0, 8),
-                                ),
-                              ],
+                              border: Border.all(color: Colors.white, width: 5),
                             ),
                             child: Center(
                               child: Container(
-                                width: 56,
-                                height: 56,
+                                width: 58,
+                                height: 58,
                                 decoration: const BoxDecoration(
                                   color: Colors.white,
                                   shape: BoxShape.circle,
@@ -399,9 +304,24 @@ class _CameraViewState extends State<_CameraView> {
                           ),
                         ),
                       ),
+                      _RoundToolButton(
+                        icon: Icons.edit_note_rounded,
+                        label: '수동',
+                        onTap: widget.onManual,
+                      ),
                     ],
                   ),
                 ],
+              ),
+            ),
+          ),
+        ),
+        if (_isProcessing)
+          Positioned.fill(
+            child: Container(
+              color: Colors.black54,
+              child: const Center(
+                child: CircularProgressIndicator(color: AppColors.accent),
               ),
             ),
           ),
@@ -410,28 +330,86 @@ class _CameraViewState extends State<_CameraView> {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ResultView
-// ─────────────────────────────────────────────────────────────────────────────
+/// 카메라 화면 상단 컨트롤(닫기/플래시 등)을 담당하는 UI.
+class _CameraTopBar extends StatelessWidget {
+  const _CameraTopBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      top: 0,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.screen),
+          child: Row(
+            children: [
+              Image.asset('assets/logo/logo.png', width: 34, height: 34),
+              const SizedBox(width: AppSpacing.sm),
+              const Text(
+                '음식 촬영',
+                style: TextStyle(
+                  fontFamily: AppTypography.fontFamily,
+                  fontSize: AppTypography.sizeTitle,
+                  fontWeight: AppTypography.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const Spacer(),
+              IconButton.filled(
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go('/');
+                  }
+                },
+                icon: const Icon(Icons.close_rounded),
+                tooltip: '닫기',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 촬영 후 결과 화면(분석 로딩/결과/에러) 컨테이너.
 class _ResultView extends StatefulWidget {
-  final VoidCallback onBack;
   final XFile? imageFile;
-  const _ResultView({required this.onBack, this.imageFile});
+  final VoidCallback onRetake;
+  final VoidCallback onManual;
+
+  const _ResultView({
+    required this.imageFile,
+    required this.onRetake,
+    required this.onManual,
+  });
 
   @override
   State<_ResultView> createState() => _ResultViewState();
 }
 
+/// `_ResultView`의 상태: 서버 분석 요청과 결과 표시 상태를 관리합니다.
 class _ResultViewState extends State<_ResultView> {
   int? _selectedId;
+  int? _aiLogId;
   int _servingIdx = 1;
   List<AiResult> _results = [];
   bool _isLoading = false;
+  bool _isSaving = false;
   String? _errorMessage;
 
-  AiResult? get _selected =>
-      _results.where((r) => r.id == _selectedId).firstOrNull;
-  double get _mult => MockData.servingOptions[_servingIdx];
+  AiResult? get _selected {
+    for (final result in _results) {
+      if (result.id == _selectedId) return result;
+    }
+    return null;
+  }
+
+  double get _multiplier => _servingOptions[_servingIdx];
 
   @override
   void initState() {
@@ -442,412 +420,222 @@ class _ResultViewState extends State<_ResultView> {
   Future<void> _analyzeImage() async {
     if (widget.imageFile == null) return;
     setState(() => _isLoading = true);
-    
-    final response = await FoodService.analyzeFoodImage(File(widget.imageFile!.path));
-    
-    if (mounted) {
-      if (response['success'] == true) {
-        setState(() {
-          _results = List<AiResult>.from(response['data']);
-          // '직접 입력' 항목 수동 추가 (ID: 0으로 설정)
-          _results.add(const AiResult(
-            id: 0,
-            foodName: '직접 입력',
-            isTopResult: false,
-          ));
-          if (_results.isNotEmpty) {
-            _selectedId = _results.firstWhere((r) => r.isTopResult, orElse: () => _results.first).id;
-          }
-          _isLoading = false;
-          _errorMessage = null;
-        });
-      } else {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = response['message'] as String? ?? '알 수 없는 오류가 발생했어요.';
-        });
-      }
+
+    final response = await FoodService.analyzeFoodImage(
+      File(widget.imageFile!.path),
+    );
+
+    if (!mounted) return;
+
+    if (response['success'] == true) {
+      final results = List<AiResult>.from(response['data'] as List);
+      setState(() {
+        _aiLogId = response['aiLogId'] as int?;
+        _results = [
+          ...results,
+          const AiResult(id: 0, foodName: '직접 입력', isTopResult: false),
+        ];
+        _selectedId = _results
+            .firstWhere((r) => r.isTopResult, orElse: () => _results.first)
+            .id;
+        _isLoading = false;
+        _errorMessage = null;
+      });
+      return;
     }
+
+    setState(() {
+      _isLoading = false;
+      _errorMessage = response['message'] as String? ?? '분석에 실패했어요.';
+    });
+  }
+
+  Future<void> _saveSelectedResult() async {
+    final selected = _selected;
+    if (selected == null || selected.kcal == null) {
+      _showSnackBar('칼로리 정보가 있는 음식을 선택해주세요.');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    final result = await FoodService.saveFoodRecord(
+      FoodRecordRequest(
+        aiLogId: _aiLogId,
+        foodId: selected.foodId,
+        foodName: selected.foodName,
+        eatenDate: DateTime.now(),
+        mealType: _defaultMealTypeForNow(),
+        calories: selected.kcal! * _multiplier,
+        carbohydrate: selected.carbohydrate == null
+            ? null
+            : selected.carbohydrate! * _multiplier,
+        protein: selected.protein == null
+            ? null
+            : selected.protein! * _multiplier,
+        fat: selected.fat == null ? null : selected.fat! * _multiplier,
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    if (result['success'] == true) {
+      _showSnackBar(result['message'] as String? ?? '식사 기록이 저장되었어요.');
+      context.go('/');
+      return;
+    }
+
+    _showSnackBar(result['message'] as String? ?? '식사 기록을 저장하지 못했어요.');
+  }
+
+  void _showSnackBar(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.surfaceAlt,
-      body: ListView(
-        children: [
-          // HeroImage
-          Stack(
-            children: [
-              Container(
-                height: 280,
-                decoration: BoxDecoration(
-                  gradient: widget.imageFile == null ? const LinearGradient(
-                    colors: [Color(0xFF3A3A3A), Color(0xFF1A1A1A)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ) : null,
-                  image: widget.imageFile != null
-                      ? DecorationImage(
-                          image: FileImage(File(widget.imageFile!.path)),
-                          fit: BoxFit.cover,
-                        )
-                      : null,
-                  borderRadius: const BorderRadius.vertical(bottom: AppRadius.xxl),
-                ),
-                child: widget.imageFile == null
-                    ? const Center(
-                        child: Text('🍳', style: TextStyle(fontSize: 64)),
-                      )
-                    : null,
-              ),
-              Positioned(
-                top: MediaQuery.of(context).padding.top + AppSpacing.lg,
-                right: AppSpacing.xl,
-                child: GestureDetector(
-                  onTap: widget.onBack,
-                  child: const Icon(Icons.close, color: Colors.white, size: 22),
-                ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.xl),
-            child: _isLoading
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const SizedBox(height: 40),
-                    const CircularProgressIndicator(color: AppColors.primary),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'AI 분석 중이에요...',
-                      style: TextStyle(
-                        fontFamily: AppTypography.fontFamily,
-                        fontSize: AppTypography.sizeMd,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '스스로 AI 서버와 통신하고 있어요.',
-                      style: TextStyle(
-                        fontFamily: AppTypography.fontFamily,
-                        fontSize: AppTypography.sizeBase,
-                        color: AppColors.textHint,
-                      ),
-                    ),
-                    const SizedBox(height: 40),
-                  ],
-                )
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        _ResultHero(imageFile: widget.imageFile, onClose: widget.onRetake),
+        Padding(
+          padding: const EdgeInsets.all(AppSpacing.screen),
+          child: _isLoading
+              ? const _AnalysisLoading()
               : _errorMessage != null
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(height: 40),
-                        const Text('⚠️', style: TextStyle(fontSize: 40)),
-                        const SizedBox(height: 16),
-                        Text(
-                          _errorMessage!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontFamily: AppTypography.fontFamily,
-                            fontSize: AppTypography.sizeMd,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _errorMessage = null;
-                              _isLoading = true;
-                            });
-                            _analyzeImage();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: AppRadius.bFull,
-                            ),
-                            child: const Text(
-                              '다시 시도',
-                              style: TextStyle(
-                                fontFamily: AppTypography.fontFamily,
-                                fontSize: AppTypography.sizeMd,
-                                fontWeight: AppTypography.semibold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 40),
-                      ],
-                    )
-                : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'AI가 인식한 음식이에요',
-                  style: TextStyle(
-                    fontFamily: AppTypography.fontFamily,
-                    fontSize: AppTypography.sizeTitle,
-                    fontWeight: AppTypography.bold,
-                    color: AppColors.textPrimary,
-                  ),
+              ? _AnalysisError(
+                  message: _errorMessage!,
+                  onRetry: _analyzeImage,
+                  onManual: widget.onManual,
+                )
+              : _AnalysisResult(
+                  results: _results,
+                  selectedId: _selectedId,
+                  servingIdx: _servingIdx,
+                  multiplier: _multiplier,
+                  selected: _selected,
+                  isSaving: _isSaving,
+                  onSelect: (id) {
+                    if (id == 0) {
+                      widget.onManual();
+                    } else {
+                      setState(() => _selectedId = id);
+                    }
+                  },
+                  onServingChanged: (index) =>
+                      setState(() => _servingIdx = index),
+                  onRecord: _saveSelectedResult,
                 ),
-                const SizedBox(height: 4),
-                const Text(
-                  '정확한 항목을 선택해주세요',
-                  style: TextStyle(
-                    fontFamily: AppTypography.fontFamily,
-                    fontSize: AppTypography.sizeMd,
-                    color: AppColors.textMuted,
+        ),
+      ],
+    );
+  }
+}
+
+/// 결과 화면 상단의 대표 카드(이미지 미리보기 + 요약 텍스트 등).
+class _ResultHero extends StatelessWidget {
+  final XFile? imageFile;
+  final VoidCallback onClose;
+
+  const _ResultHero({required this.imageFile, required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Container(
+          height: 284,
+          decoration: BoxDecoration(
+            color: AppColors.dark,
+            image: imageFile == null
+                ? null
+                : DecorationImage(
+                    image: FileImage(File(imageFile!.path)),
+                    fit: BoxFit.cover,
                   ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
+            borderRadius: const BorderRadius.vertical(bottom: AppRadius.xxl),
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + AppSpacing.md,
+          right: AppSpacing.screen,
+          child: IconButton.filled(
+            onPressed: onClose,
+            icon: const Icon(Icons.close_rounded),
+            tooltip: '다시 촬영',
+          ),
+        ),
+      ],
+    );
+  }
+}
 
-                // AI result list
-                ..._results.map((r) {
-                  final isSelected = _selectedId == r.id;
-                  final isDirect = r.id == 0;
-                  return Column(
-                    children: [
-                      GestureDetector(
-                        onTap: () => setState(
-                          () => _selectedId = isSelected ? null : r.id,
-                        ),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          margin: const EdgeInsets.only(bottom: 8),
-                          padding: const EdgeInsets.all(AppSpacing.lg),
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? AppColors.primaryLight
-                                : AppColors.surface,
-                            borderRadius: AppRadius.bXl,
-                            border: Border.all(
-                              color: isSelected
-                                  ? AppColors.primary
-                                  : Colors.transparent,
-                              width: 2,
-                            ),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x14000000),
-                                blurRadius: 16,
-                                offset: Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          isDirect
-                                              ? '✏️ ${r.foodName}'
-                                              : r.foodName,
-                                          style: const TextStyle(
-                                            fontFamily:
-                                                AppTypography.fontFamily,
-                                            fontSize: AppTypography.sizeSub,
-                                            fontWeight: AppTypography.semibold,
-                                            color: AppColors.textPrimary,
-                                          ),
-                                        ),
-                                        if (r.confidencePct != null) ...[
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: r.isTopResult
-                                                  ? AppColors.primaryLight
-                                                  : AppColors.surfaceChip,
-                                              borderRadius: AppRadius.bFull,
-                                            ),
-                                            child: Text(
-                                              '${r.confidencePct}%',
-                                              style: TextStyle(
-                                                fontFamily:
-                                                    AppTypography.fontFamily,
-                                                fontSize: AppTypography.sizeXs,
-                                                fontWeight:
-                                                    AppTypography.semibold,
-                                                color: r.isTopResult
-                                                    ? AppColors.primary
-                                                    : AppColors.textMuted,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (!isDirect && (r.servingUnit != null || r.serving != null))
-                                      Text(
-                                        r.servingDisplay,
-                                        style: const TextStyle(
-                                          fontFamily: AppTypography.fontFamily,
-                                          fontSize: AppTypography.sizeBase,
-                                          color: AppColors.textMuted,
-                                        ),
-                                      ),
-                                    if (isDirect)
-                                      const Text(
-                                        '음식명을 직접 입력하세요',
-                                        style: TextStyle(
-                                          fontFamily: AppTypography.fontFamily,
-                                          fontSize: AppTypography.sizeBase,
-                                          color: AppColors.textMuted,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              if (isSelected)
-                                Container(
-                                  width: 24,
-                                  height: 24,
-                                  decoration: const BoxDecoration(
-                                    color: AppColors.primary,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.check,
-                                    size: 14,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
+/// AI 분석 중 로딩 UI.
+class _AnalysisLoading extends StatelessWidget {
+  const _AnalysisLoading();
 
-                      // Expanded serving picker
-                      if (isSelected && !isDirect)
-                        AppCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                '섭취량 선택',
-                                style: TextStyle(
-                                  fontFamily: AppTypography.fontFamily,
-                                  fontSize: AppTypography.sizeMd,
-                                  fontWeight: AppTypography.semibold,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              Row(
-                                children: MockData.servingOptions
-                                    .asMap()
-                                    .entries
-                                    .map((e) {
-                                      final active = _servingIdx == e.key;
-                                      return Expanded(
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                          ),
-                                          child: GestureDetector(
-                                            onTap: () => setState(
-                                              () => _servingIdx = e.key,
-                                            ),
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 180,
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    vertical: 8,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: active
-                                                    ? AppColors.primary
-                                                    : AppColors.surfaceAlt,
-                                                borderRadius: AppRadius.bLg,
-                                              ),
-                                              child: Center(
-                                                child: Text(
-                                                  '${e.value}공기',
-                                                  style: TextStyle(
-                                                    fontFamily: AppTypography
-                                                        .fontFamily,
-                                                    fontSize:
-                                                        AppTypography.sizeBody,
-                                                    fontWeight:
-                                                        AppTypography.semibold,
-                                                    color: active
-                                                        ? Colors.white
-                                                        : AppColors.textPrimary,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    })
-                                    .toList(),
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppColors.surfaceAlt,
-                                  borderRadius: AppRadius.bMd,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      '예상 칼로리',
-                                      style: TextStyle(
-                                        fontFamily: AppTypography.fontFamily,
-                                        fontSize: AppTypography.sizeMd,
-                                        color: AppColors.textMuted,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${((_selected?.kcal ?? 0) * _mult).round()} kcal',
-                                      style: const TextStyle(
-                                        fontFamily: AppTypography.fontFamily,
-                                        fontSize: AppTypography.sizeH2,
-                                        fontWeight: AppTypography.bold,
-                                        color: AppColors.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              AppButton(
-                                label: '기록하기',
-                                variant: ButtonVariant.primary,
-                                fullWidth: true,
-                                size: ButtonSize.lg,
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  );
-                }),
-              ],
-            ),
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      child: Column(
+        children: [
+          const SizedBox(height: AppSpacing.md),
+          const CircularProgressIndicator(color: AppColors.primary),
+          const SizedBox(height: AppSpacing.lg),
+          Text('AI가 음식을 분석하고 있어요', style: AppTypography.title),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '잠시만 기다리면 후보 음식을 보여드릴게요.',
+            textAlign: TextAlign.center,
+            style: AppTypography.bodyMuted,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+      ),
+    );
+  }
+}
+
+/// AI 분석 실패/에러 UI.
+class _AnalysisError extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onManual;
+
+  const _AnalysisError({
+    required this.message,
+    required this.onRetry,
+    required this.onManual,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      child: Column(
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            size: 42,
+            color: AppColors.danger,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text('분석하지 못했어요', style: AppTypography.title),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: AppTypography.bodyMuted,
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          AppButton(label: '다시 분석하기', fullWidth: true, onPressed: onRetry),
+          const SizedBox(height: AppSpacing.sm),
+          AppButton(
+            label: '직접 입력하기',
+            variant: ButtonVariant.ghost,
+            fullWidth: true,
+            onPressed: onManual,
           ),
         ],
       ),
@@ -855,263 +643,412 @@ class _ResultViewState extends State<_ResultView> {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ManualView
-// ─────────────────────────────────────────────────────────────────────────────
+/// AI 분석 성공 시 후보 리스트 UI.
+class _AnalysisResult extends StatelessWidget {
+  final List<AiResult> results;
+  final int? selectedId;
+  final int servingIdx;
+  final double multiplier;
+  final AiResult? selected;
+  final bool isSaving;
+  final ValueChanged<int> onSelect;
+  final ValueChanged<int> onServingChanged;
+  final VoidCallback onRecord;
+
+  const _AnalysisResult({
+    required this.results,
+    required this.selectedId,
+    required this.servingIdx,
+    required this.multiplier,
+    required this.selected,
+    required this.isSaving,
+    required this.onSelect,
+    required this.onServingChanged,
+    required this.onRecord,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('분석 결과', style: AppTypography.h2),
+        const SizedBox(height: AppSpacing.xs),
+        Text('가장 비슷한 음식을 선택해주세요.', style: AppTypography.bodyMuted),
+        const SizedBox(height: AppSpacing.lg),
+        ...results.map(
+          (result) => Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: _AiResultTile(
+              result: result,
+              selected: selectedId == result.id,
+              onTap: () => onSelect(result.id),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.lg),
+        if (selected != null) ...[
+          Text('섭취량', style: AppTypography.title),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: _servingOptions.asMap().entries.map((entry) {
+              final active = servingIdx == entry.key;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    right: entry.key == _servingOptions.length - 1
+                        ? 0
+                        : AppSpacing.sm,
+                  ),
+                  child: InkWell(
+                    onTap: () => onServingChanged(entry.key),
+                    borderRadius: AppRadius.bLg,
+                    child: Container(
+                      height: 48,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: active ? AppColors.primary : AppColors.surface,
+                        borderRadius: AppRadius.bLg,
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        '${entry.value}x',
+                        style: AppTypography.body.copyWith(
+                          color: active ? Colors.white : AppColors.textPrimary,
+                          fontWeight: AppTypography.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          AppCard(
+            variant: CardVariant.tinted,
+            shadow: false,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    selected!.kcal == null
+                        ? '${selected!.foodName} · ${selected!.servingDisplay}'
+                        : '${selected!.foodName} · 약 ${(selected!.kcal! * multiplier).round()} kcal',
+                    style: AppTypography.body,
+                  ),
+                ),
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: AppColors.primary,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          AppButton(
+            label: isSaving ? '저장 중...' : '기록하기',
+            fullWidth: true,
+            size: ButtonSize.lg,
+            enabled: !isSaving,
+            onPressed: onRecord,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// AI 후보 1개를 표시하는 리스트 타일.
+class _AiResultTile extends StatelessWidget {
+  final AiResult result;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _AiResultTile({
+    required this.result,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = result.confidencePct;
+
+    return AppCard(
+      shadow: false,
+      color: selected ? AppColors.primarySoft : AppColors.surface,
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: selected ? AppColors.primary : AppColors.surfaceChip,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              result.id == 0 ? Icons.edit_rounded : Icons.restaurant_rounded,
+              color: selected ? Colors.white : AppColors.textSecondary,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(result.foodName, style: AppTypography.body),
+                if (pct != null)
+                  Text('일치도 $pct%', style: AppTypography.caption),
+              ],
+            ),
+          ),
+          if (selected)
+            const Icon(Icons.check_circle_rounded, color: AppColors.primary),
+        ],
+      ),
+    );
+  }
+}
+
+/// 수동 입력 모드 화면(검색/직접 추가).
 class _ManualView extends StatefulWidget {
-  final VoidCallback onSwitchCamera;
-  const _ManualView({required this.onSwitchCamera});
+  final VoidCallback onCamera;
+
+  const _ManualView({required this.onCamera});
 
   @override
   State<_ManualView> createState() => _ManualViewState();
 }
 
+/// `_ManualView`의 상태: 검색어/선택 항목 등을 관리합니다.
 class _ManualViewState extends State<_ManualView> {
-  final _searchCtrl = TextEditingController();
+  final _searchController = TextEditingController();
+  final _caloriesController = TextEditingController();
+  final _carbController = TextEditingController();
+  final _proteinController = TextEditingController();
+  final _fatController = TextEditingController();
+  String _activeCategory = _manualCategories.first;
   ManualFood? _selectedFood;
   double _qty = 1.0;
-  String _activeCategory = MockData.quickCategories[0];
+  bool _isSaving = false;
 
   List<ManualFood> get _filtered {
-    final q = _searchCtrl.text.trim();
-    if (q.isEmpty) return MockData.manualFoods;
-    return MockData.manualFoods.where((f) => f.name.contains(q)).toList();
+    final query = _searchController.text.trim();
+    if (query.isEmpty) return _manualFoods;
+    return _manualFoods.where((food) => food.name.contains(query)).toList();
   }
 
   @override
   void dispose() {
-    _searchCtrl.dispose();
+    _searchController.dispose();
+    _caloriesController.dispose();
+    _carbController.dispose();
+    _proteinController.dispose();
+    _fatController.dispose();
     super.dispose();
+  }
+
+  bool get _canSaveCustomFood {
+    return _searchController.text.trim().isNotEmpty &&
+        _readDouble(_caloriesController.text) != null &&
+        !_isSaving;
+  }
+
+  double? _readDouble(String text) {
+    final value = double.tryParse(text.trim());
+    if (value == null || value < 0) return null;
+    return value;
+  }
+
+  Future<void> _saveCustomFood() async {
+    final foodName = _searchController.text.trim();
+    final calories = _readDouble(_caloriesController.text);
+    if (foodName.isEmpty || calories == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('음식명과 칼로리를 입력해주세요.')),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    final result = await FoodService.saveFoodRecord(
+      FoodRecordRequest(
+        foodName: foodName,
+        eatenDate: DateTime.now(),
+        mealType: _defaultMealTypeForNow(),
+        calories: calories,
+        carbohydrate: _readDouble(_carbController.text),
+        protein: _readDouble(_proteinController.text),
+        fat: _readDouble(_fatController.text),
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result['message'] as String? ??
+              (result['success'] == true
+                  ? '식사 기록이 저장되었어요.'
+                  : '식사 기록을 저장하지 못했어요.'),
+        ),
+      ),
+    );
+
+    if (result['success'] == true) {
+      context.go('/');
+    }
+  }
+
+  Future<void> _saveManualFood(ManualFood food) async {
+    setState(() => _isSaving = true);
+    final result = await FoodService.saveFoodRecord(
+      FoodRecordRequest(
+        foodId: food.id,
+        foodName: food.name,
+        eatenDate: DateTime.now(),
+        mealType: _defaultMealTypeForNow(),
+        calories: food.kcal * _qty,
+        carbohydrate: food.carb * _qty,
+        protein: food.protein * _qty,
+        fat: food.fat * _qty,
+      ),
+    );
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          result['message'] as String? ??
+              (result['success'] == true
+                  ? '식사 기록이 저장되었어요.'
+                  : '식사 기록을 저장하지 못했어요.'),
+        ),
+      ),
+    );
+
+    if (result['success'] == true) {
+      context.go('/');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.surfaceAlt,
-      body: Column(
+    return SafeArea(
+      child: Column(
         children: [
-          // TopBar
-          Container(
-            color: AppColors.dark,
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.xl,
-              MediaQuery.of(context).padding.top + AppSpacing.md,
-              AppSpacing.xl,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.screen,
+              AppSpacing.lg,
+              AppSpacing.screen,
               AppSpacing.md,
             ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      '오칼몇',
-                      style: TextStyle(
-                        fontFamily: AppTypography.fontFamily,
-                        fontSize: AppTypography.sizeH3,
-                        fontWeight: AppTypography.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
+                    Expanded(child: Text('직접 입력', style: AppTypography.h2)),
+                    IconButton(
+                      onPressed: () {
                         if (context.canPop()) {
                           context.pop();
                         } else {
                           context.go('/');
                         }
                       },
-                      child: const Icon(
-                        Icons.close,
-                        color: Colors.white,
-                        size: 22,
-                      ),
+                      icon: const Icon(Icons.close_rounded),
                     ),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.md),
-                _TabSegment(
-                  active: '수동',
-                  onSwitch: () => widget.onSwitchCamera(),
+                Text('음식 이름을 검색하고 섭취량을 선택하세요.', style: AppTypography.bodyMuted),
+                const SizedBox(height: AppSpacing.lg),
+                _ModeSwitch(activeCamera: false, onCamera: widget.onCamera),
+                const SizedBox(height: AppSpacing.lg),
+                TextField(
+                  controller: _searchController,
+                  onChanged: (_) => setState(() => _selectedFood = null),
+                  decoration: const InputDecoration(
+                    hintText: '음식 이름 검색',
+                    prefixIcon: Icon(Icons.search_rounded),
+                  ),
                 ),
               ],
             ),
           ),
-
-          // SearchBar
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg,
-              AppSpacing.lg,
-              AppSpacing.lg,
-              AppSpacing.sm,
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: AppRadius.bLg,
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x14000000),
-                    blurRadius: 16,
-                    offset: Offset(0, 4),
-                  ),
-                ],
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.screen,
               ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.search,
-                    color: AppColors.textMuted,
-                    size: 18,
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (_) => setState(() {
-                        _selectedFood = null;
-                      }),
-                      decoration: const InputDecoration.collapsed(
-                        hintText: '음식 이름을 입력하세요',
-                      ),
-                      style: const TextStyle(
-                        fontFamily: AppTypography.fontFamily,
-                        fontSize: AppTypography.sizeSub,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                  if (_searchCtrl.text.isNotEmpty)
-                    GestureDetector(
-                      onTap: () => setState(() {
-                        _searchCtrl.clear();
-                        _selectedFood = null;
-                      }),
-                      child: const Icon(
-                        Icons.close,
-                        color: AppColors.textHint,
-                        size: 16,
-                      ),
-                    ),
-                ],
-              ),
+              itemBuilder: (_, index) {
+                final category = _manualCategories[index];
+                final active = _activeCategory == category;
+                return ChoiceChip(
+                  label: Text(category),
+                  selected: active,
+                  onSelected: (_) => setState(() => _activeCategory = category),
+                );
+              },
+              separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.sm),
+              itemCount: _manualCategories.length,
             ),
           ),
-
-          // Category chips
-          if (_searchCtrl.text.isEmpty)
-            SizedBox(
-              height: 40,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-                itemCount: MockData.quickCategories.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final cat = MockData.quickCategories[i];
-                  final active = _activeCategory == cat;
-                  return GestureDetector(
-                    onTap: () => setState(() => _activeCategory = cat),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: active ? AppColors.primary : AppColors.surface,
-                        borderRadius: AppRadius.bFull,
-                        border: active
-                            ? null
-                            : Border.all(
-                                color: AppColors.borderMid,
-                                width: 1.5,
-                              ),
-                      ),
-                      child: Text(
-                        cat,
-                        style: TextStyle(
-                          fontFamily: AppTypography.fontFamily,
-                          fontSize: AppTypography.sizeBase,
-                          fontWeight: active
-                              ? AppTypography.bold
-                              : AppTypography.medium,
-                          color: active
-                              ? Colors.white
-                              : AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
           const SizedBox(height: AppSpacing.md),
-
-          // Food list
           Expanded(
             child: _filtered.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('🔍', style: TextStyle(fontSize: 32)),
-                        const SizedBox(height: 10),
-                        const Text(
-                          '검색 결과가 없어요',
-                          style: TextStyle(
-                            fontFamily: AppTypography.fontFamily,
-                            fontSize: AppTypography.sizeSub,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
-                        GestureDetector(
-                          onTap: () {},
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary,
-                              borderRadius: AppRadius.bFull,
-                            ),
-                            child: Text(
-                              '+ "${_searchCtrl.text}" 직접 추가',
-                              style: const TextStyle(
-                                fontFamily: AppTypography.fontFamily,
-                                fontSize: AppTypography.sizeBody,
-                                fontWeight: AppTypography.semibold,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                ? SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.screen,
+                      0,
+                      AppSpacing.screen,
+                      AppSpacing.xxl,
+                    ),
+                    child: _CustomFoodInputCard(
+                      foodName: _searchController.text.trim(),
+                      caloriesController: _caloriesController,
+                      carbController: _carbController,
+                      proteinController: _proteinController,
+                      fatController: _fatController,
+                      isSaving: _isSaving,
+                      canSave: _canSaveCustomFood,
+                      onChanged: () => setState(() {}),
+                      onSave: _saveCustomFood,
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.lg,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.screen,
+                      0,
+                      AppSpacing.screen,
+                      AppSpacing.xxl,
                     ),
                     itemCount: _filtered.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) {
-                      final food = _filtered[i];
-                      final isSelected = _selectedFood?.id == food.id;
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: AppSpacing.sm),
+                    itemBuilder: (_, index) {
+                      final food = _filtered[index];
+                      final selected = _selectedFood?.id == food.id;
                       return _FoodSearchItem(
                         food: food,
-                        selected: isSelected,
+                        selected: selected,
                         qty: _qty,
+                        isSaving: _isSaving,
                         onSelect: () => setState(() {
-                          _selectedFood = isSelected ? null : food;
+                          _selectedFood = selected ? null : food;
                           _qty = 1.0;
                         }),
-                        onQtyChange: (q) => setState(() => _qty = q),
+                        onQtyChange: (qty) => setState(() => _qty = qty),
+                        onRecord: () => _saveManualFood(food),
                       );
                     },
                   ),
@@ -1122,341 +1059,330 @@ class _ManualViewState extends State<_ManualView> {
   }
 }
 
-// ── FoodSearchItem ─────────────────────────────────────────────────────────────
+class _CustomFoodInputCard extends StatelessWidget {
+  final String foodName;
+  final TextEditingController caloriesController;
+  final TextEditingController carbController;
+  final TextEditingController proteinController;
+  final TextEditingController fatController;
+  final bool isSaving;
+  final bool canSave;
+  final VoidCallback onChanged;
+  final VoidCallback onSave;
+
+  const _CustomFoodInputCard({
+    required this.foodName,
+    required this.caloriesController,
+    required this.carbController,
+    required this.proteinController,
+    required this.fatController,
+    required this.isSaving,
+    required this.canSave,
+    required this.onChanged,
+    required this.onSave,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      shadow: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            foodName.isEmpty ? '직접 입력할 음식명' : foodName,
+            style: AppTypography.title,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text('음식 DB에 없어도 직접 기록할 수 있어요.', style: AppTypography.bodyMuted),
+          const SizedBox(height: AppSpacing.lg),
+          TextField(
+            controller: caloriesController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => onChanged(),
+            decoration: const InputDecoration(
+              labelText: '칼로리',
+              suffixText: 'kcal',
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Expanded(
+                child: _MacroInputField(
+                  controller: carbController,
+                  label: '탄수화물',
+                  onChanged: onChanged,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _MacroInputField(
+                  controller: proteinController,
+                  label: '단백질',
+                  onChanged: onChanged,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _MacroInputField(
+                  controller: fatController,
+                  label: '지방',
+                  onChanged: onChanged,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          AppButton(
+            label: isSaving ? '저장 중...' : '직접 기록하기',
+            fullWidth: true,
+            enabled: canSave,
+            onPressed: onSave,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MacroInputField extends StatelessWidget {
+  final TextEditingController controller;
+  final String label;
+  final VoidCallback onChanged;
+
+  const _MacroInputField({
+    required this.controller,
+    required this.label,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onChanged: (_) => onChanged(),
+      decoration: InputDecoration(labelText: label, suffixText: 'g'),
+    );
+  }
+}
+
+/// 수동 검색 결과 아이템 UI.
 class _FoodSearchItem extends StatelessWidget {
   final ManualFood food;
   final bool selected;
   final double qty;
+  final bool isSaving;
   final VoidCallback onSelect;
   final ValueChanged<double> onQtyChange;
+  final VoidCallback onRecord;
 
   const _FoodSearchItem({
     required this.food,
     required this.selected,
     required this.qty,
+    required this.isSaving,
     required this.onSelect,
     required this.onQtyChange,
+    required this.onRecord,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        GestureDetector(
-          onTap: onSelect,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            decoration: BoxDecoration(
-              color: selected ? AppColors.primaryLight : AppColors.surface,
-              borderRadius: AppRadius.bLg,
-              border: Border.all(
-                color: selected ? AppColors.primary : Colors.transparent,
-                width: 2,
-              ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x14000000),
-                  blurRadius: 16,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            food.name,
-                            style: const TextStyle(
-                              fontFamily: AppTypography.fontFamily,
-                              fontSize: AppTypography.sizeSub,
-                              fontWeight: AppTypography.semibold,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceChip,
-                              borderRadius: AppRadius.bSm,
-                            ),
-                            child: Text(
-                              food.unit,
-                              style: const TextStyle(
-                                fontFamily: AppTypography.fontFamily,
-                                fontSize: AppTypography.sizeXs,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Text(
-                            '${food.kcal} kcal',
-                            style: TextStyle(
-                              fontFamily: AppTypography.fontFamily,
-                              fontSize: AppTypography.sizeMd + 3,
-                              fontWeight: AppTypography.bold,
-                              color: selected
-                                  ? AppColors.primary
-                                  : AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Text(
-                            '탄 ${food.carb}g · 단 ${food.protein}g · 지 ${food.fat}g',
-                            style: const TextStyle(
-                              fontFamily: AppTypography.fontFamily,
-                              fontSize: AppTypography.sizeBase,
-                              color: AppColors.textHint,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (selected)
-                  Container(
-                    width: 26,
-                    height: 26,
-                    decoration: const BoxDecoration(
-                      color: AppColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.check,
-                      size: 15,
-                      color: Colors.white,
-                    ),
-                  )
-                else
-                  const Icon(
-                    Icons.chevron_right,
-                    size: 18,
-                    color: AppColors.textHint,
-                  ),
-              ],
-            ),
-          ),
-        ),
-
-        if (selected)
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '섭취량 선택',
-                  style: TextStyle(
-                    fontFamily: AppTypography.fontFamily,
-                    fontSize: AppTypography.sizeMd,
-                    fontWeight: AppTypography.semibold,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+    return AppCard(
+      shadow: false,
+      color: selected ? AppColors.primaryTint : AppColors.surface,
+      onTap: onSelect,
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    GestureDetector(
-                      onTap: () => onQtyChange((qty - 0.5).clamp(0.5, 99.0)),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: const BoxDecoration(
-                          color: AppColors.surfaceChip,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.remove,
-                          size: 16,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xl),
-                    Column(
-                      children: [
-                        Text(
-                          '$qty',
-                          style: const TextStyle(
-                            fontFamily: AppTypography.fontFamily,
-                            fontSize: 28,
-                            fontWeight: AppTypography.black,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          food.unit,
-                          style: const TextStyle(
-                            fontFamily: AppTypography.fontFamily,
-                            fontSize: AppTypography.sizeBase,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(width: AppSpacing.xl),
-                    GestureDetector(
-                      onTap: () => onQtyChange(qty + 0.5),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: const BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.add,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
+                    Text(food.name, style: AppTypography.body),
+                    Text(
+                      '${food.kcal} kcal · ${food.unit}',
+                      style: AppTypography.caption,
                     ),
                   ],
                 ),
-                const SizedBox(height: AppSpacing.md),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceAlt,
-                    borderRadius: AppRadius.bMd,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        '예상 칼로리',
-                        style: TextStyle(
-                          fontFamily: AppTypography.fontFamily,
-                          fontSize: AppTypography.sizeMd,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                      Text(
-                        '${(food.kcal * qty).round()} kcal',
-                        style: const TextStyle(
-                          fontFamily: AppTypography.fontFamily,
-                          fontSize: AppTypography.sizeH2,
-                          fontWeight: AppTypography.black,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ],
-                  ),
+              ),
+              if (selected)
+                const Icon(Icons.check_circle_rounded, color: AppColors.primary)
+              else
+                const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.textHint,
                 ),
-                const SizedBox(height: AppSpacing.md),
-                AppButton(
-                  label: '기록하기',
-                  variant: ButtonVariant.primary,
-                  fullWidth: true,
-                  size: ButtonSize.lg,
+            ],
+          ),
+          if (selected) ...[
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              children: [
+                MacroChip(
+                  label: '탄수',
+                  value: food.carb,
+                  color: AppColors.macroCarb,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                MacroChip(
+                  label: '단백질',
+                  value: food.protein,
+                  color: AppColors.macroProtein,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                MacroChip(
+                  label: '지방',
+                  value: food.fat,
+                  color: AppColors.macroFat,
                 ),
               ],
             ),
-          ),
-      ],
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton.filledTonal(
+                  onPressed: () => onQtyChange((qty - 0.5).clamp(0.5, 99.0)),
+                  icon: const Icon(Icons.remove_rounded),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xl,
+                  ),
+                  child: Column(
+                    children: [
+                      Text('$qty', style: AppTypography.h2),
+                      Text(food.unit, style: AppTypography.caption),
+                    ],
+                  ),
+                ),
+                IconButton.filled(
+                  onPressed: () => onQtyChange(qty + 0.5),
+                  icon: const Icon(Icons.add_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            AppButton(
+              label: isSaving
+                  ? '저장 중...'
+                  : '약 ${(food.kcal * qty).round()} kcal 기록',
+              fullWidth: true,
+              enabled: !isSaving,
+              onPressed: onRecord,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
 
-// ── TabSegment ────────────────────────────────────────────────────────────────
-class _TabSegment extends StatelessWidget {
-  final String active; // '촬영' | '수동'
-  final VoidCallback onSwitch; // toggles to the other
+/// 카메라/수동 모드 전환 스위치 UI.
+class _ModeSwitch extends StatelessWidget {
+  final bool activeCamera;
+  final VoidCallback? onCamera;
+  final VoidCallback? onManual;
 
-  const _TabSegment({required this.active, required this.onSwitch});
+  const _ModeSwitch({required this.activeCamera, this.onCamera, this.onManual});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: activeCamera
+            ? Colors.white.withValues(alpha: 0.12)
+            : AppColors.surfaceChip,
         borderRadius: AppRadius.bFull,
       ),
       child: Row(
-        children: ['촬영', '수동'].map((t) {
-          final isActive = active == t;
-          return Expanded(
-            child: GestureDetector(
-              onTap: isActive ? null : onSwitch,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: isActive ? AppColors.surface : Colors.transparent,
-                  borderRadius: AppRadius.bFull,
-                ),
-                child: Center(
-                  child: Text(
-                    t,
-                    style: TextStyle(
-                      fontFamily: AppTypography.fontFamily,
-                      fontSize: AppTypography.sizeMd,
-                      fontWeight: isActive
-                          ? AppTypography.bold
-                          : AppTypography.regular,
-                      color: isActive
-                          ? AppColors.textPrimary
-                          : AppColors.textMuted,
-                    ),
-                  ),
-                ),
-              ),
+        children: [
+          _segment('촬영', activeCamera, onCamera),
+          _segment('수동 입력', !activeCamera, onManual),
+        ],
+      ),
+    );
+  }
+
+  Widget _segment(String label, bool active, VoidCallback? onTap) {
+    return Expanded(
+      child: InkWell(
+        onTap: active ? null : onTap,
+        borderRadius: AppRadius.bFull,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? AppColors.surface : Colors.transparent,
+            borderRadius: AppRadius.bFull,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontFamily: AppTypography.fontFamily,
+              fontSize: AppTypography.sizeMd,
+              fontWeight: AppTypography.bold,
+              color: active ? AppColors.textPrimary : AppColors.textMuted,
             ),
-          );
-        }).toList(),
+          ),
+        ),
       ),
     );
   }
 }
 
-// ── CornerPainter (CropFrame) ─────────────────────────────────────────────────
-class _CornerPainter extends CustomPainter {
-  final Alignment alignment;
-  const _CornerPainter({required this.alignment});
+/// 둥근 형태의 툴 버튼 UI(아이콘 버튼 공용).
+class _RoundToolButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _RoundToolButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke;
-    final x =
-        alignment == Alignment.topLeft || alignment == Alignment.bottomLeft
-        ? 0.0
-        : size.width;
-    final y = alignment == Alignment.topLeft || alignment == Alignment.topRight
-        ? 0.0
-        : size.height;
-    final dx =
-        alignment == Alignment.topLeft || alignment == Alignment.bottomLeft
-        ? size.width
-        : -size.width;
-    final dy = alignment == Alignment.topLeft || alignment == Alignment.topRight
-        ? size.height
-        : -size.height;
-    canvas.drawLine(Offset(x, y), Offset(x + dx, y), p);
-    canvas.drawLine(Offset(x, y), Offset(x, y + dy), p);
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: AppRadius.bLg,
+        child: SizedBox(
+          width: 72,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 50,
+                height: 50,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: AppRadius.bLg,
+                ),
+                child: Icon(icon, color: Colors.white),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                label,
+                style: AppTypography.caption.copyWith(
+                  color: AppColors.textHint,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
-
-  @override
-  bool shouldRepaint(_CornerPainter _) => false;
 }

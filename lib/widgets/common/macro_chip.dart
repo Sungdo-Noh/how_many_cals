@@ -1,12 +1,16 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// MacroChip  ·  Component: "MacroChip"
-// Figma: Auto Layout col, centered, dot + value + label
-// ─────────────────────────────────────────────────────────────────────────────
+/*
+  영양소 칩(작은 카드) 컴포넌트입니다.
+
+  - 식단 추천 카드/카메라 결과 화면 등에서 탄단지 수치를 보여줄 때 사용합니다.
+*/
+
 import 'package:flutter/material.dart';
 import '../../tokens/app_colors.dart';
 import '../../tokens/app_radius.dart';
+import '../../tokens/app_spacing.dart';
 import '../../tokens/app_typography.dart';
 
+/// 영양소 수치를 표시하는 작은 칩 UI.
 class MacroChip extends StatelessWidget {
   final String label;
   final int value;
@@ -25,35 +29,30 @@ class MacroChip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.sm,
+        ),
         decoration: BoxDecoration(
-          color:        AppColors.surfaceAlt,
+          color: color.withValues(alpha: 0.1),
           borderRadius: AppRadius.bMd,
+          border: Border.all(color: color.withValues(alpha: 0.16)),
         ),
         child: Column(
           children: [
-            Container(
-              width: 6, height: 6,
-              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            ),
-            const SizedBox(height: 3),
             Text(
               '$value$unit',
-              style: const TextStyle(
-                fontFamily: AppTypography.fontFamily,
-                fontSize:   AppTypography.sizeBase,
-                fontWeight: AppTypography.bold,
-                color:      AppColors.textPrimary,
+              style: AppTypography.body.copyWith(
+                fontWeight: AppTypography.black,
+                color: AppColors.textPrimary,
               ),
             ),
-            const SizedBox(height: 1),
+            const SizedBox(height: AppSpacing.xxs),
             Text(
               label,
-              style: const TextStyle(
-                fontFamily: AppTypography.fontFamily,
-                fontSize:   AppTypography.sizeXs,
-                color:      AppColors.textMuted,
-              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.caption,
             ),
           ],
         ),
