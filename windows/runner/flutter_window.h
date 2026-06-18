@@ -1,3 +1,6 @@
+// File description: Header for the Windows Flutter window wrapper. It defines the class that hosts
+// FlutterViewController inside a Win32 window.
+
 #ifndef RUNNER_FLUTTER_WINDOW_H_
 #define RUNNER_FLUTTER_WINDOW_H_
 

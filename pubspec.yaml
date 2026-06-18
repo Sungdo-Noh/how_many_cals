@@ -1,3 +1,6 @@
+# File description: Defines the Flutter package metadata, dependencies, assets, and font registrations. The
+# build system uses this file to know which libraries and resources the app requires.
+
 name: how_many_cals
 description: "A new Flutter project."
 # The following line prevents the package from being accidentally published to

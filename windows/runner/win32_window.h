@@ -1,3 +1,6 @@
+// File description: Header for the reusable Win32 window wrapper. It defines window creation, message
+// handling, sizing, and display interfaces.
+
 #ifndef RUNNER_WIN32_WINDOW_H_
 #define RUNNER_WIN32_WINDOW_H_
 

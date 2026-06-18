@@ -1,3 +1,6 @@
+// File description: Default XCTest file for the iOS runner target. It provides a place to add iOS-native
+// tests when platform-specific behavior needs verification.
+
 import Flutter
 import UIKit
 import XCTest

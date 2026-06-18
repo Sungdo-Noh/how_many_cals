@@ -1,3 +1,6 @@
+// File description: Generated header that declares Windows Flutter plugin registration. The runner calls
+// this function to attach native plugins to the engine.
+
 //
 //  Generated file. Do not edit.
 //

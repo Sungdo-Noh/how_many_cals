@@ -1,3 +1,6 @@
+// File description: Configures the Android Gradle project structure. It connects the Flutter Gradle plugin
+// loader and includes the app module in the Android build.
+
 pluginManagement {
     val flutterSdkPath =
         run {

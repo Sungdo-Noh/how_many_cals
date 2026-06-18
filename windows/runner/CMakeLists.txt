@@ -1,3 +1,6 @@
+# File description: CMake configuration for the Windows runner executable. It compiles the Win32 window
+# code, Flutter window wrapper, resources, and main entry point.
+
 cmake_minimum_required(VERSION 3.14)
 project(runner LANGUAGES CXX)
 

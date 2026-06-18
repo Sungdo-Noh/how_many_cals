@@ -1,3 +1,6 @@
+// File description: Implementation of Windows runner helper functions. It performs Win32 string conversion,
+// console setup, and command-line argument conversion.
+
 #include "utils.h"
 
 #include <flutter_windows.h>

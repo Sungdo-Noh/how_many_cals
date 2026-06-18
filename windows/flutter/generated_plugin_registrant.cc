@@ -1,3 +1,6 @@
+// File description: Generated Windows plugin registration implementation. It connects each native plugin
+// used by the app to the Windows Flutter engine.
+
 //
 //  Generated file. Do not edit.
 //

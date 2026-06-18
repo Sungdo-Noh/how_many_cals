@@ -1,3 +1,6 @@
+// File description: Design token file for spacing values. It standardizes screen padding, component gaps,
+// and section spacing throughout the app.
+
 abstract final class AppSpacing {
   static const double xxs = 2;
   static const double xs = 4;

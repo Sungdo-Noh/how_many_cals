@@ -1,3 +1,6 @@
+// File description: Welcome screen shown before authentication or onboarding. It introduces the app brand
+// and routes the user into the login or setup flow.
+
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
@@ -9,6 +12,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/auth_service.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_typography.dart';
+import '../widgets/common/app_logo.dart';
+import '../widgets/common/app_snack_bar.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -39,20 +44,26 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     try {
       final initialUri = await _appLinks.getInitialLink();
       if (initialUri != null) {
-        await _handleSocialCallback(initialUri);
+        await _handleSocialCallback(initialUri, fromInitialLink: true);
       }
     } catch (_) {}
 
     _linkSubscription = _appLinks.uriLinkStream.listen(_handleSocialCallback);
   }
 
-  Future<void> _handleSocialCallback(Uri uri) async {
+  Future<void> _handleSocialCallback(
+    Uri uri, {
+    bool fromInitialLink = false,
+  }) async {
     if (!AuthService.isAuthCallback(uri) || !mounted) {
       return;
     }
 
     setState(() => _isLoading = true);
-    final result = await AuthService.handleSocialCallback(uri);
+    final result = await AuthService.handleSocialCallback(
+      uri,
+      fromInitialLink: fromInitialLink,
+    );
     if (!mounted) {
       return;
     }
@@ -71,6 +82,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       return;
     }
 
+    if (result['code'] == 'duplicate_callback' ||
+        result['code'] == 'signed_out_callback') {
+      return;
+    }
+
     _showSnack(result['message'] as String? ?? '소셜 로그인에 실패했어요.');
   }
 
@@ -80,10 +96,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     }
 
     setState(() => _isLoading = true);
-    final launched = await launchUrl(
-      AuthService.getSocialLoginUri(provider),
+    final loginUri = AuthService.getSocialLoginUri(provider);
+    debugPrint('[WelcomeScreen] opening social login: $loginUri');
+
+    var launched = await launchUrl(
+      loginUri,
       mode: LaunchMode.externalApplication,
-    );
+    ).timeout(const Duration(seconds: 10), onTimeout: () => false);
+    if (!launched) {
+      debugPrint('[WelcomeScreen] external launch failed, retrying: $loginUri');
+      launched = await launchUrl(
+        loginUri,
+      ).timeout(const Duration(seconds: 10), onTimeout: () => false);
+    }
 
     if (!mounted) {
       return;
@@ -96,9 +121,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppColors.danger),
-    );
+    showAppSnackBar(context, message);
   }
 
   @override
@@ -111,12 +134,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           child: Column(
             children: [
               const Spacer(flex: 9),
-              Image.asset(
-                'assets/logo/logo.png',
-                width: 108,
-                height: 108,
-                fit: BoxFit.contain,
-              ),
+              const AppLogo(size: 108),
               const SizedBox(height: 22),
               Text(
                 '오칼몇',
@@ -139,48 +157,18 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 ),
               ),
               const Spacer(flex: 7),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _isLoading ? null : () => context.go('/'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.textMuted,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: Size.zero,
-                  ),
-                  child: Text(
-                    '개발자용 바로 시작',
-                    style: AppTypography.caption.copyWith(
-                      color: AppColors.textMuted.withValues(alpha: 0.72),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
               _WelcomeActionButton(
                 label: _isLoading ? '연결 중...' : '카카오톡으로 시작하기',
-                backgroundColor: const Color(0xFFFFD42A),
+                backgroundColor: const Color(0xFFFEE500),
                 foregroundColor: const Color(0xFF2C220F),
                 borderColor: Colors.transparent,
                 shadow: AppColors.cardShadow,
-                leading: Container(
-                  width: 27,
-                  height: 27,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFF3B1E1E),
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: SvgPicture.asset(
-                    'assets/logo/social_kakao.svg',
-                    width: 15,
-                    height: 15,
-                  ),
+                leading: SvgPicture.asset(
+                  'assets/logo/social_kakao.svg',
+                  width: 38,
+                  height: 38,
                 ),
+                contentOffsetX: -6,
                 onTap: () => _startSocialLogin(SocialProvider.kakao),
               ),
               const SizedBox(height: 18),
@@ -233,6 +221,7 @@ class _WelcomeActionButton extends StatelessWidget {
   final Color borderColor;
   final List<BoxShadow>? shadow;
   final Widget leading;
+  final double contentOffsetX;
   final VoidCallback? onTap;
 
   const _WelcomeActionButton({
@@ -242,6 +231,7 @@ class _WelcomeActionButton extends StatelessWidget {
     required this.borderColor,
     required this.shadow,
     required this.leading,
+    this.contentOffsetX = 0,
     required this.onTap,
   });
 
@@ -263,33 +253,36 @@ class _WelcomeActionButton extends StatelessWidget {
               border: Border.all(color: borderColor, width: 1.2),
               boxShadow: shadow,
             ),
-            child: Stack(
-              children: [
-                Positioned(
-                  left: 24,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(child: leading),
-                ),
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 56),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: AppTypography.fontFamily,
-                        fontSize: 17,
-                        height: 1.1,
-                        fontWeight: AppTypography.bold,
-                        color: foregroundColor,
+            child: Transform.translate(
+              offset: Offset(contentOffsetX, 0),
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: 24,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(child: leading),
+                  ),
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 56),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: AppTypography.fontFamily,
+                          fontSize: 17,
+                          height: 1.1,
+                          fontWeight: AppTypography.bold,
+                          color: foregroundColor,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

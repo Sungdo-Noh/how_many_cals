@@ -1,3 +1,6 @@
+# File description: CMake configuration for the Linux runner executable. It compiles the GTK entry point and
+# application wrapper used to host Flutter.
+
 cmake_minimum_required(VERSION 3.13)
 project(runner LANGUAGES CXX)
 

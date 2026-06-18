@@ -1,3 +1,6 @@
+// File description: Login screen for account access. It handles credential input, authentication calls,
+// signup navigation, social-login entry buttons, and post-login routing.
+
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
@@ -12,6 +15,8 @@ import '../tokens/app_spacing.dart';
 import '../tokens/app_typography.dart';
 import '../widgets/common/app_button.dart';
 import '../widgets/common/app_card.dart';
+import '../widgets/common/app_logo.dart';
+import '../widgets/common/app_snack_bar.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -60,28 +65,31 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    _showSnack(
-      result['message'] as String? ??
-          '로그인에 실패했어요.',
-    );
+    _showSnack(result['message'] as String? ?? '로그인에 실패했어요.');
   }
 
   Future<void> _bindSocialLoginCallbacks() async {
     try {
       final initialUri = await _appLinks.getInitialLink();
       if (initialUri != null) {
-        await _handleSocialCallback(initialUri);
+        await _handleSocialCallback(initialUri, fromInitialLink: true);
       }
     } catch (_) {}
 
     _linkSubscription = _appLinks.uriLinkStream.listen(_handleSocialCallback);
   }
 
-  Future<void> _handleSocialCallback(Uri uri) async {
+  Future<void> _handleSocialCallback(
+    Uri uri, {
+    bool fromInitialLink = false,
+  }) async {
     if (!AuthService.isAuthCallback(uri) || !mounted) return;
 
     setState(() => _isLoading = true);
-    final result = await AuthService.handleSocialCallback(uri);
+    final result = await AuthService.handleSocialCallback(
+      uri,
+      fromInitialLink: fromInitialLink,
+    );
     if (!mounted) return;
 
     setState(() => _isLoading = false);
@@ -98,20 +106,31 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    _showSnack(
-      result['message'] as String? ??
-          '소셜 로그인에 실패했어요.',
-    );
+    if (result['code'] == 'duplicate_callback' ||
+        result['code'] == 'signed_out_callback') {
+      return;
+    }
+
+    _showSnack(result['message'] as String? ?? '소셜 로그인에 실패했어요.');
   }
 
   Future<void> _startSocialLogin(SocialProvider provider) async {
     if (_isLoading) return;
 
     setState(() => _isLoading = true);
-    final launched = await launchUrl(
-      AuthService.getSocialLoginUri(provider),
+    final loginUri = AuthService.getSocialLoginUri(provider);
+    debugPrint('[LoginScreen] opening social login: $loginUri');
+
+    var launched = await launchUrl(
+      loginUri,
       mode: LaunchMode.externalApplication,
-    );
+    ).timeout(const Duration(seconds: 10), onTimeout: () => false);
+    if (!launched) {
+      debugPrint('[LoginScreen] external launch failed, retrying: $loginUri');
+      launched = await launchUrl(
+        loginUri,
+      ).timeout(const Duration(seconds: 10), onTimeout: () => false);
+    }
 
     if (!mounted) return;
     setState(() => _isLoading = false);
@@ -122,9 +141,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppColors.danger),
-    );
+    showAppSnackBar(context, message);
   }
 
   @override
@@ -159,14 +176,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         shape: BoxShape.circle,
                         border: Border.all(color: AppColors.border),
                       ),
-                      child: Image.asset('assets/logo/logo.png'),
+                      child: const AppLogo(size: 56),
                     ),
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   Text(
                     '다시 만나 반가워요',
                     textAlign: TextAlign.center,
-                    style: AppTypography.h2.copyWith(color: AppColors.textPrimary),
+                    style: AppTypography.h2.copyWith(
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(
@@ -193,7 +212,9 @@ class _LoginScreenState extends State<LoginScreen> {
                             if (email.isEmpty) {
                               return '이메일을 입력해주세요.';
                             }
-                            if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email)) {
+                            if (!RegExp(
+                              r'^[^@]+@[^@]+\.[^@]+',
+                            ).hasMatch(email)) {
                               return '이메일 형식을 확인해주세요.';
                             }
                             return null;
@@ -202,12 +223,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: AppSpacing.md),
                         TextFormField(
                           controller: _passwordController,
+                          maxLength: 20,
                           obscureText: true,
                           textInputAction: TextInputAction.done,
                           onFieldSubmitted: (_) => _submit(),
                           decoration: const InputDecoration(
                             labelText: '비밀번호',
                             prefixIcon: Icon(Icons.lock_outline_rounded),
+                            counterText: '',
                           ),
                           validator: (value) {
                             if (value == null || value.isEmpty) {
@@ -224,21 +247,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   AppButton(
-                    label: _isLoading
-                        ? '로그인 중이에요...'
-                        : '로그인',
+                    label: _isLoading ? '로그인 중이에요...' : '로그인',
                     fullWidth: true,
                     size: ButtonSize.lg,
                     enabled: !_isLoading,
                     onPressed: _submit,
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  AppButton(
-                    label: '개발용으로 바로 시작',
-                    variant: ButtonVariant.outline,
-                    fullWidth: true,
-                    enabled: !_isLoading,
-                    onPressed: () => context.go('/'),
                   ),
                   const SizedBox(height: AppSpacing.xxxl),
                   const _DividerLabel(label: '또는'),

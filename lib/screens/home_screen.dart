@@ -1,12 +1,23 @@
+// File description: Main dashboard screen of the app. It displays weekly dates, calories, macro nutrients,
+// goal progress, meal records, refresh behavior, and record deletion actions.
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
+import '../data/calorie_goal_rules.dart';
+import '../data/food_service.dart';
+import '../data/home_refresh_notifier.dart';
 import '../data/models.dart';
 import '../data/user_data_service.dart';
 import '../tokens/app_colors.dart';
+import '../tokens/app_radius.dart';
+import '../tokens/app_spacing.dart';
 import '../tokens/app_typography.dart';
 import '../widgets/common/app_card.dart';
+import '../widgets/common/app_snack_bar.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -23,40 +34,37 @@ class _HomeScreenState extends State<HomeScreen> {
     '\uC800\uB141',
     '\uAC04\uC2DD',
   ];
+  static HomeDashboardData? _cachedHomeData;
+  static DateTime? _cachedVisibleWeekDate;
+  static int? _cachedSelectedDate;
 
+  final GlobalKey _mealRecordCardKey = GlobalKey();
   late final PageController _weekPageController;
   int _currentWeekPage = _initialWeekPage;
-  DateTime _visibleWeekDate = DateTime.now();
-  late int _selectedDate = DateTime.now().day;
+  DateTime _visibleWeekDate = _cachedVisibleWeekDate ?? DateTime.now();
+  late int _selectedDate = _cachedSelectedDate ?? DateTime.now().day;
   bool _mealExpanded = false;
   String _selectedMealType = '\uC810\uC2EC';
-  late HomeDashboardData _homeData = HomeDashboardData.empty(DateTime.now());
+  late HomeDashboardData _homeData =
+      _cachedHomeData ??
+      HomeDashboardData.empty(_cachedVisibleWeekDate ?? DateTime.now());
   bool _isLoading = false;
+  int _loadRequestId = 0;
+  int? _deletingRecordId;
+  MealRecordCelebration? _celebration;
+  bool _celebrationVisible = false;
 
   DayData? get _selectedDayData => _homeData.dayData[_selectedDate];
   int get _kcal => _selectedDayData?.kcal ?? 0;
   int get _targetKcal => _selectedDayData?.targetKcal ?? 0;
-  int get _carb => _selectedDayData?.carb ?? 0;
-  int get _protein => _selectedDayData?.protein ?? 0;
-  int get _fat => _selectedDayData?.fat ?? 0;
+  double get _carb => _selectedDayData?.carb ?? 0;
+  double get _protein => _selectedDayData?.protein ?? 0;
+  double get _fat => _selectedDayData?.fat ?? 0;
   int get _remainingKcal => (_targetKcal - _kcal).clamp(0, 99999).toInt();
   int get _progressPercent =>
       _targetKcal == 0 ? 0 : ((_kcal / _targetKcal) * 100).round();
-  int get _completionStreak {
-    var streak = 0;
-    for (var index = _homeData.weekDays.length - 1; index >= 0; index--) {
-      final day = _homeData.weekDays[index];
-      final dayData = _homeData.dayData[day.date];
-      final target = dayData?.targetKcal ?? 0;
-      final kcal = dayData?.kcal ?? 0;
-      if (target <= 0 || kcal / target < 0.9) {
-        break;
-      }
-      streak++;
-    }
-
-    return streak;
-  }
+  int get _completionStreak =>
+      _homeData.displayCurrentGoalStreak(today: DateTime.now());
 
   List<MealEntry> get _mealRecords => (_selectedDayData?.meals ?? const [])
       .where((meal) => meal.mealType == _selectedMealType)
@@ -65,44 +73,126 @@ class _HomeScreenState extends State<HomeScreen> {
     (day) => day.date == _selectedDate,
     orElse: () => const WeekDay(dayLabel: '', date: 0, isToday: false),
   );
-  String get _selectedDayLabel => _selectedWeekDay.dayLabel;
-  String get _headerDateText {
-    final selectedDate = _selectedWeekDay.dateTime ?? _visibleWeekDate;
-    final weekday = switch (_selectedDayLabel) {
-      '\uC6D4' => '\uC6D4\uC694\uC77C',
-      '\uD654' => '\uD654\uC694\uC77C',
-      '\uC218' => '\uC218\uC694\uC77C',
-      '\uBAA9' => '\uBAA9\uC694\uC77C',
-      '\uAE08' => '\uAE08\uC694\uC77C',
-      '\uD1A0' => '\uD1A0\uC694\uC77C',
-      '\uC77C' => '\uC77C\uC694\uC77C',
-      _ => '',
-    };
-    return '${selectedDate.month}\uC6D4 $_selectedDate\uC77C $weekday';
-  }
+  DateTime get _selectedFullDate =>
+      _selectedWeekDay.dateTime ?? _visibleWeekDate;
+  String get _headerMonthText =>
+      '${_selectedFullDate.year}\uB144 ${_selectedFullDate.month}\uC6D4';
 
   @override
   void initState() {
     super.initState();
     _weekPageController = PageController(initialPage: _initialWeekPage);
-    _loadHomeData();
+    HomeRefreshNotifier.signal.addListener(_handleHomeRefresh);
+    _loadHomeData(showLoading: _cachedHomeData == null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _showPendingCelebration();
+    });
   }
 
   @override
   void dispose() {
+    HomeRefreshNotifier.signal.removeListener(_handleHomeRefresh);
     _weekPageController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadHomeData() async {
-    setState(() => _isLoading = true);
-    final data = await UserDataService.fetchHomeDashboard(_visibleWeekDate);
+  void _scrollMealRecordsIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final context = _mealRecordCardKey.currentContext;
+      if (context == null) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 1,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  void _handleHomeRefresh() {
     if (!mounted) return;
+    _loadHomeData(showLoading: false);
+    _showPendingCelebration();
+  }
+
+  Future<void> _showPendingCelebration() async {
+    final celebration = HomeRefreshNotifier.takePendingCelebration();
+    if (celebration == null || !mounted) return;
+
+    ScaffoldMessenger.of(context).clearSnackBars();
+    HapticFeedback.mediumImpact();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    HapticFeedback.selectionClick();
+    if (!mounted) return;
+
+    setState(() {
+      _celebration = celebration;
+      _celebrationVisible = true;
+    });
+
+    await Future<void>.delayed(const Duration(milliseconds: 2400));
+    if (!mounted || _celebration != celebration) return;
+    setState(() => _celebrationVisible = false);
+
+    await Future<void>.delayed(const Duration(milliseconds: 320));
+    if (!mounted || _celebration != celebration) return;
+    setState(() => _celebration = null);
+  }
+
+  Future<void> _loadHomeData({bool showLoading = true}) async {
+    final requestId = ++_loadRequestId;
+    if (showLoading) {
+      setState(() => _isLoading = true);
+    }
+    final data = await UserDataService.fetchHomeDashboard(_visibleWeekDate);
+    if (!mounted || requestId != _loadRequestId) return;
+    if (!showLoading && _cachedHomeData != null && _isPlaceholderData(data)) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    final selectedDate = _defaultSelectedDate(data);
+    _cacheHomeData(
+      data: data,
+      visibleWeekDate: _visibleWeekDate,
+      selectedDate: selectedDate,
+    );
     setState(() {
       _homeData = data;
-      _selectedDate = _defaultSelectedDate(data);
+      _selectedDate = selectedDate;
       _isLoading = false;
     });
+  }
+
+  static void _cacheHomeData({
+    required HomeDashboardData data,
+    required DateTime visibleWeekDate,
+    required int selectedDate,
+  }) {
+    _cachedHomeData = data;
+    _cachedVisibleWeekDate = visibleWeekDate;
+    _cachedSelectedDate = selectedDate;
+  }
+
+  static bool _isPlaceholderData(HomeDashboardData data) {
+    final hasAnyDayValue = data.dayData.values.any(
+      (day) =>
+          day.kcal > 0 ||
+          day.targetKcal > 0 ||
+          day.carb > 0 ||
+          day.protein > 0 ||
+          day.fat > 0 ||
+          day.meals.isNotEmpty,
+    );
+
+    return !hasAnyDayValue &&
+        data.macroTargetCarb == 0 &&
+        data.macroTargetProtein == 0 &&
+        data.macroTargetFat == 0 &&
+        data.totalRecordDays == 0 &&
+        data.currentGoalStreakDays == null &&
+        data.maxGoalStreakDays == null;
   }
 
   int _defaultSelectedDate(HomeDashboardData data) {
@@ -120,6 +210,17 @@ class _HomeScreenState extends State<HomeScreen> {
         : DateTime.now().day;
   }
 
+  DateTime _weekStart(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
+    return normalized.subtract(Duration(days: normalized.weekday - 1));
+  }
+
+  int _weekPageForDate(DateTime date) {
+    final baseWeek = _weekStart(DateTime.now());
+    final targetWeek = _weekStart(date);
+    return _initialWeekPage + (targetWeek.difference(baseWeek).inDays ~/ 7);
+  }
+
   Future<void> _showWeekAtPage(int page) async {
     final offset = page - _initialWeekPage;
     final nextVisibleDate = DateTime.now().add(Duration(days: offset * 7));
@@ -129,15 +230,117 @@ class _HomeScreenState extends State<HomeScreen> {
       _isLoading = true;
     });
 
+    final requestId = ++_loadRequestId;
     final nextData = await UserDataService.fetchHomeDashboard(nextVisibleDate);
-    if (!mounted) return;
+    if (!mounted || requestId != _loadRequestId) return;
 
+    final selectedDate = _defaultSelectedDate(nextData);
+    _cacheHomeData(
+      data: nextData,
+      visibleWeekDate: nextVisibleDate,
+      selectedDate: selectedDate,
+    );
     setState(() {
       _homeData = nextData;
-      _selectedDate = _defaultSelectedDate(nextData);
+      _selectedDate = selectedDate;
       _mealExpanded = false;
       _isLoading = false;
     });
+  }
+
+  Future<void> _selectCalendarDate(DateTime date) async {
+    final page = _weekPageForDate(date);
+    final requestId = ++_loadRequestId;
+    final data = await UserDataService.fetchHomeDashboard(date);
+    if (!mounted || requestId != _loadRequestId) return;
+
+    _cacheHomeData(data: data, visibleWeekDate: date, selectedDate: date.day);
+    setState(() {
+      _currentWeekPage = page;
+      _visibleWeekDate = date;
+      _homeData = data;
+      _selectedDate = date.day;
+      _mealExpanded = false;
+      _isLoading = false;
+    });
+
+    if (_weekPageController.hasClients) {
+      _weekPageController.jumpToPage(page);
+    }
+  }
+
+  Future<void> _deleteMealRecord(MealEntry record) async {
+    final recordId = record.recordId;
+    if (recordId == null) {
+      showAppSnackBar(context, '삭제할 식사 기록 ID를 찾지 못했어요.');
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('식사 기록 삭제'),
+          content: Text('${record.foodName} 기록을 삭제할까요?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('취소'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('삭제'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _deletingRecordId = recordId);
+    final result = await FoodService.deleteFoodRecord(recordId);
+    if (!mounted) return;
+
+    if (result['success'] == true) {
+      final selectedDate = _selectedFullDate;
+      final requestId = ++_loadRequestId;
+      final data = await UserDataService.fetchHomeDashboard(selectedDate);
+      if (!mounted || requestId != _loadRequestId) return;
+      _cacheHomeData(
+        data: data,
+        visibleWeekDate: selectedDate,
+        selectedDate: selectedDate.day,
+      );
+      setState(() {
+        _homeData = data;
+        _visibleWeekDate = selectedDate;
+        _selectedDate = selectedDate.day;
+        _deletingRecordId = null;
+      });
+      return;
+    }
+
+    setState(() => _deletingRecordId = null);
+  }
+
+  Future<void> _openMonthCalendar() async {
+    final selected = _selectedFullDate;
+    final picked = await showModalBottomSheet<DateTime>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        return _MonthCalendarSheet(
+          initialMonth: DateTime(selected.year, selected.month),
+          selectedDate: selected,
+          onToday: () => Navigator.pop(context, DateTime.now()),
+        );
+      },
+    );
+
+    if (picked == null) return;
+    await _selectCalendarDate(picked);
   }
 
   @override
@@ -147,96 +350,323 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Container(
       color: const Color(0xFFFFFEFB),
-      child: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(20 * scale, 18 * scale, 20 * scale, 24),
-          children: [
-            _HomeHeader(
-              scale: scale,
-              dateText: _headerDateText,
-              completionStreak: _completionStreak,
-            ),
-            SizedBox(height: 18 * scale),
-            SizedBox(
-              height: 112 * scale,
-              child: PageView.builder(
-                controller: _weekPageController,
-                onPageChanged: _showWeekAtPage,
-                itemBuilder: (context, index) {
-                  final offset = index - _initialWeekPage;
-                  final pageDate = DateTime.now().add(
-                    Duration(days: offset * 7),
-                  );
-                  final isCurrentPage = index == _currentWeekPage;
-                  final pageData = isCurrentPage
-                      ? _homeData
-                      : HomeDashboardData.empty(pageDate);
-
-                  return _WeeklyCalendar(
-                    scale: scale,
-                    days: pageData.weekDays,
-                    dayData: pageData.dayData,
-                    selected: isCurrentPage
-                        ? _selectedDate
-                        : _defaultSelectedDate(pageData),
-                    onSelect: (date) => setState(() {
-                      _currentWeekPage = index;
-                      _visibleWeekDate = pageDate;
-                      _homeData = pageData;
-                      _selectedDate = date;
-                    }),
-                  );
-                },
+      child: Stack(
+        children: [
+          SafeArea(
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                20 * scale,
+                18 * scale,
+                20 * scale,
+                20 * scale,
               ),
+              children: [
+                _HomeHeader(
+                  scale: scale,
+                  monthText: _headerMonthText,
+                  completionStreak: _completionStreak,
+                  onMonthTap: _openMonthCalendar,
+                  onStreakTap: () => context.push('/stats'),
+                ),
+                SizedBox(height: 18 * scale),
+                SizedBox(
+                  height: 112 * scale,
+                  child: PageView.builder(
+                    controller: _weekPageController,
+                    onPageChanged: _showWeekAtPage,
+                    itemBuilder: (context, index) {
+                      final offset = index - _initialWeekPage;
+                      final pageDate = DateTime.now().add(
+                        Duration(days: offset * 7),
+                      );
+                      final isCurrentPage = index == _currentWeekPage;
+                      final pageData = isCurrentPage
+                          ? _homeData
+                          : HomeDashboardData.empty(pageDate);
+
+                      return _WeeklyCalendar(
+                        scale: scale,
+                        days: pageData.weekDays,
+                        dayData: pageData.dayData,
+                        goalType: pageData.goalType,
+                        selected: isCurrentPage
+                            ? _selectedDate
+                            : _defaultSelectedDate(pageData),
+                        onSelect: (date) {
+                          _cacheHomeData(
+                            data: pageData,
+                            visibleWeekDate: pageDate,
+                            selectedDate: date,
+                          );
+                          setState(() {
+                            _currentWeekPage = index;
+                            _visibleWeekDate = pageDate;
+                            _homeData = pageData;
+                            _selectedDate = date;
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+                SizedBox(height: 22 * scale),
+                _CalorieHero(
+                  scale: scale,
+                  kcal: _kcal,
+                  targetKcal: _targetKcal,
+                  goalType: _homeData.goalType,
+                  progressPercent: _progressPercent,
+                  remainingKcal: _remainingKcal,
+                ),
+                SizedBox(height: 22 * scale),
+                _MacroSummaryCard(
+                  scale: scale,
+                  carb: _carb,
+                  protein: _protein,
+                  fat: _fat,
+                  targetCarb: _homeData.macroTargetCarb,
+                  targetProtein: _homeData.macroTargetProtein,
+                  targetFat: _homeData.macroTargetFat,
+                ),
+                SizedBox(height: 18 * scale),
+                _MealRecordCard(
+                  key: _mealRecordCardKey,
+                  scale: scale,
+                  expanded: _mealExpanded,
+                  selectedMealType: _selectedMealType,
+                  records: _mealRecords,
+                  allRecords: _selectedDayData?.meals ?? const [],
+                  mealOrder: _mealOrder,
+                  isLoading: _isLoading,
+                  deletingRecordId: _deletingRecordId,
+                  onToggleExpanded: () {
+                    setState(() => _mealExpanded = !_mealExpanded);
+                    if (_mealExpanded) _scrollMealRecordsIntoView();
+                  },
+                  onSelectMealType: (value) {
+                    setState(() {
+                      final isSameMeal = _selectedMealType == value;
+                      _selectedMealType = value;
+                      _mealExpanded = isSameMeal ? !_mealExpanded : true;
+                    });
+                    if (_mealExpanded) _scrollMealRecordsIntoView();
+                  },
+                  onDeleteRecord: _deleteMealRecord,
+                ),
+              ],
             ),
-            SizedBox(height: 22 * scale),
-            _CalorieHero(
-              scale: scale,
-              kcal: _kcal,
-              targetKcal: _targetKcal,
-              progressPercent: _progressPercent,
-              remainingKcal: _remainingKcal,
+          ),
+          if (_celebration != null)
+            _MealRecordCelebrationToast(
+              celebration: _celebration!,
+              visible: _celebrationVisible,
             ),
-            SizedBox(height: 22 * scale),
-            _MacroSummaryCard(
-              scale: scale,
-              carb: _carb,
-              protein: _protein,
-              fat: _fat,
-              targetCarb: _homeData.macroTargetCarb,
-              targetProtein: _homeData.macroTargetProtein,
-              targetFat: _homeData.macroTargetFat,
+        ],
+      ),
+    );
+  }
+}
+
+class _MealRecordCelebrationToast extends StatelessWidget {
+  final MealRecordCelebration celebration;
+  final bool visible;
+
+  const _MealRecordCelebrationToast({
+    required this.celebration,
+    required this.visible,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.paddingOf(context).bottom + AppSpacing.md;
+
+    return Positioned(
+      left: AppSpacing.screen,
+      right: AppSpacing.screen,
+      bottom: bottom,
+      child: IgnorePointer(
+        child: AnimatedSlide(
+          offset: visible ? Offset.zero : const Offset(0, 0.42),
+          duration: const Duration(milliseconds: 360),
+          curve: Curves.easeOutBack,
+          child: AnimatedOpacity(
+            opacity: visible ? 1 : 0,
+            duration: const Duration(milliseconds: 220),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: visible ? 1 : 0),
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.elasticOut,
+              builder: (context, value, child) {
+                return Transform.scale(
+                  scale: 0.88 + (0.12 * value),
+                  child: child,
+                );
+              },
+              child: _CelebrationCard(celebration: celebration),
             ),
-            SizedBox(height: 18 * scale),
-            _MealRecordCard(
-              scale: scale,
-              expanded: _mealExpanded,
-              selectedMealType: _selectedMealType,
-              records: _mealRecords,
-              allRecords: _selectedDayData?.meals ?? const [],
-              mealOrder: _mealOrder,
-              isLoading: _isLoading,
-              onToggleExpanded: () =>
-                  setState(() => _mealExpanded = !_mealExpanded),
-              onSelectMealType: (value) =>
-                  setState(() => _selectedMealType = value),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
+class _CelebrationCard extends StatelessWidget {
+  final MealRecordCelebration celebration;
+
+  const _CelebrationCard({required this.celebration});
+
+  @override
+  Widget build(BuildContext context) {
+    final kcalLabel = FoodSourceType.kcalLabel(
+      celebration.kcal,
+      celebration.sourceType,
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadius.bXl,
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x26344127),
+            blurRadius: 26,
+            offset: Offset(0, 12),
+          ),
+        ],
+      ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          const Positioned(
+            top: -10,
+            right: 24,
+            child: _CelebrationSpark(color: AppColors.accent, delay: 120),
+          ),
+          const Positioned(
+            top: 14,
+            right: 68,
+            child: _CelebrationSpark(color: AppColors.peach, delay: 240),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Row(
+              children: [
+                const _CelebrationBadge(),
+                const SizedBox(width: AppSpacing.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '좋았어, 한 끼 완료!',
+                        style: AppTypography.title.copyWith(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        '${celebration.foodName} · $kcalLabel 기록',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.caption.copyWith(
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                const Icon(
+                  Icons.keyboard_arrow_up_rounded,
+                  color: AppColors.primary,
+                  size: 28,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CelebrationBadge extends StatelessWidget {
+  const _CelebrationBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 620),
+      curve: Curves.easeOutBack,
+      builder: (context, value, child) {
+        return Transform.rotate(
+          angle: math.sin(value * math.pi) * 0.12,
+          child: Transform.scale(scale: 0.78 + (0.22 * value), child: child),
+        );
+      },
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          color: AppColors.primarySoft,
+          borderRadius: AppRadius.bLg,
+          border: Border.all(color: AppColors.primary.withValues(alpha: 0.18)),
+        ),
+        child: const Icon(
+          Icons.restaurant_menu_rounded,
+          color: AppColors.primaryDark,
+          size: 30,
+        ),
+      ),
+    );
+  }
+}
+
+class _CelebrationSpark extends StatelessWidget {
+  final Color color;
+  final int delay;
+
+  const _CelebrationSpark({required this.color, required this.delay});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 540 + delay),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value.clamp(0, 1),
+          child: Transform.translate(
+            offset: Offset(0, -8 * value),
+            child: Transform.rotate(angle: value * 0.7, child: child),
+          ),
+        );
+      },
+      child: Icon(Icons.auto_awesome_rounded, color: color, size: 20),
+    );
+  }
+}
+
 class _HomeHeader extends StatelessWidget {
   final double scale;
-  final String dateText;
+  final String monthText;
   final int completionStreak;
+  final VoidCallback onMonthTap;
+  final VoidCallback onStreakTap;
 
   const _HomeHeader({
     required this.scale,
-    required this.dateText,
+    required this.monthText,
     required this.completionStreak,
+    required this.onMonthTap,
+    required this.onStreakTap,
   });
 
   @override
@@ -245,58 +675,73 @@ class _HomeHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '\uC624\uB298\uC758 \uAE30\uB85D',
-                style: AppTypography.h2.copyWith(
-                  fontSize: 25 * scale,
-                  height: 1.05,
-                  color: const Color(0xFF2F3F2F),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              onTap: onMonthTap,
+              borderRadius: BorderRadius.circular(12 * scale),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 2 * scale,
+                  vertical: 4 * scale,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      monthText,
+                      style: AppTypography.h2.copyWith(
+                        fontSize: 17 * scale,
+                        height: 1.05,
+                        color: const Color(0xFF2F3F2F),
+                      ),
+                    ),
+                    SizedBox(width: 6 * scale),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18 * scale,
+                      color: const Color(0xFF2F3F2F),
+                    ),
+                  ],
                 ),
               ),
-              SizedBox(height: 6 * scale),
-              Text(
-                dateText,
-                style: AppTypography.bodyMuted.copyWith(
-                  fontSize: 14 * scale,
-                  color: const Color(0xFF97A092),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-        Container(
-          height: 33 * scale,
-          padding: EdgeInsets.symmetric(horizontal: 10 * scale),
-          decoration: BoxDecoration(
-            color: completionStreak > 0
-                ? const Color(0xFFFFF0DB)
-                : const Color(0xFFF1F2EF),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.local_fire_department_rounded,
-                size: 19 * scale,
-                color: completionStreak > 0
-                    ? const Color(0xFFFF9600)
-                    : const Color(0xFFB9BEB6),
-              ),
-              SizedBox(width: 4 * scale),
-              Text(
-                '$completionStreak',
-                style: AppTypography.h2.copyWith(
-                  fontSize: 17 * scale,
+        InkWell(
+          onTap: onStreakTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Container(
+            height: 33 * scale,
+            padding: EdgeInsets.symmetric(horizontal: 10 * scale),
+            decoration: BoxDecoration(
+              color: completionStreak > 0
+                  ? const Color(0xFFFFF0DB)
+                  : const Color(0xFFF1F2EF),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.local_fire_department_rounded,
+                  size: 19 * scale,
                   color: completionStreak > 0
                       ? const Color(0xFFFF9600)
                       : const Color(0xFFB9BEB6),
-                  height: 1,
                 ),
-              ),
-            ],
+                SizedBox(width: 4 * scale),
+                Text(
+                  '$completionStreak',
+                  style: AppTypography.h2.copyWith(
+                    fontSize: 17 * scale,
+                    color: completionStreak > 0
+                        ? const Color(0xFFFF9600)
+                        : const Color(0xFFB9BEB6),
+                    height: 1,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         SizedBox(width: 8 * scale),
@@ -325,10 +770,215 @@ class _HomeHeader extends StatelessWidget {
   }
 }
 
+class _MonthCalendarSheet extends StatefulWidget {
+  final DateTime initialMonth;
+  final DateTime selectedDate;
+  final VoidCallback onToday;
+
+  const _MonthCalendarSheet({
+    required this.initialMonth,
+    required this.selectedDate,
+    required this.onToday,
+  });
+
+  @override
+  State<_MonthCalendarSheet> createState() => _MonthCalendarSheetState();
+}
+
+class _MonthCalendarSheetState extends State<_MonthCalendarSheet> {
+  late DateTime _visibleMonth;
+
+  static const _weekdayLabels = [
+    '\uC6D4',
+    '\uD654',
+    '\uC218',
+    '\uBAA9',
+    '\uAE08',
+    '\uD1A0',
+    '\uC77C',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _visibleMonth = DateTime(
+      widget.initialMonth.year,
+      widget.initialMonth.month,
+    );
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) {
+    return a.year == b.year && a.month == b.month && a.day == b.day;
+  }
+
+  void _moveMonth(int delta) {
+    setState(() {
+      _visibleMonth = DateTime(_visibleMonth.year, _visibleMonth.month + delta);
+    });
+  }
+
+  List<DateTime> get _visibleDates {
+    final firstDay = DateTime(_visibleMonth.year, _visibleMonth.month);
+    final gridStart = firstDay.subtract(Duration(days: firstDay.weekday - 1));
+    return List.generate(42, (index) => gridStart.add(Duration(days: index)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final today = DateTime.now();
+
+    return Container(
+      padding: EdgeInsets.fromLTRB(28, 24, 28, 34 + bottomPadding),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x1A1F2A1F),
+            blurRadius: 30,
+            offset: Offset(0, -10),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  onPressed: () => _moveMonth(-1),
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  color: const Color(0xFF454B48),
+                  iconSize: 34,
+                ),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${_visibleMonth.year}\uB144 ${_visibleMonth.month}\uC6D4',
+                        style: AppTypography.h2.copyWith(
+                          fontSize: 16,
+                          color: const Color(0xFF202421),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton(
+                        onPressed: widget.onToday,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(58, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          foregroundColor: const Color(0xFF555D59),
+                          side: const BorderSide(color: Color(0xFFE1E4E1)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        child: Text(
+                          '\uC624\uB298',
+                          style: AppTypography.body.copyWith(
+                            fontSize: 11,
+                            color: const Color(0xFF555D59),
+                            fontWeight: AppTypography.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => _moveMonth(1),
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  color: const Color(0xFF454B48),
+                  iconSize: 34,
+                ),
+              ],
+            ),
+            const SizedBox(height: 28),
+            Row(
+              children: _weekdayLabels.map((label) {
+                return Expanded(
+                  child: Center(
+                    child: Text(
+                      label,
+                      style: AppTypography.body.copyWith(
+                        fontSize: 11,
+                        color: const Color(0xFF8F9692),
+                        fontWeight: AppTypography.bold,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 22),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: _visibleDates.length,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 8,
+              ),
+              itemBuilder: (context, index) {
+                final date = _visibleDates[index];
+                final isCurrentMonth = date.month == _visibleMonth.month;
+                final isSelected = _isSameDay(date, widget.selectedDate);
+                final isToday = _isSameDay(date, today);
+                final textColor = !isCurrentMonth
+                    ? const Color(0xFFC8CDC7)
+                    : isSelected
+                    ? Colors.white
+                    : const Color(0xFF4E5551);
+
+                return Center(
+                  child: InkWell(
+                    onTap: () => Navigator.pop(context, date),
+                    borderRadius: BorderRadius.circular(999),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      width: 42,
+                      height: 42,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isSelected
+                            ? const Color(0xFF24C96B)
+                            : isToday
+                            ? const Color(0xFFF0F5EA)
+                            : Colors.transparent,
+                      ),
+                      child: Text(
+                        '${date.day}',
+                        style: AppTypography.body.copyWith(
+                          fontSize: 12,
+                          color: textColor,
+                          fontWeight: isSelected
+                              ? AppTypography.bold
+                              : AppTypography.medium,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _WeeklyCalendar extends StatelessWidget {
   final double scale;
   final List<WeekDay> days;
   final Map<int, DayData> dayData;
+  final String goalType;
   final int selected;
   final ValueChanged<int> onSelect;
 
@@ -336,6 +986,7 @@ class _WeeklyCalendar extends StatelessWidget {
     required this.scale,
     required this.days,
     required this.dayData,
+    required this.goalType,
     required this.selected,
     required this.onSelect,
   });
@@ -359,19 +1010,23 @@ class _WeeklyCalendar extends StatelessWidget {
             final isFuture =
                 todayIndex >= 0 && index > todayIndex && !hasRecord;
             final targetKcal = dayData[day.date]?.targetKcal ?? 0;
-            final ratio = targetKcal == 0
+            final rawRatio = targetKcal == 0
                 ? 0.0
-                : (kcal / targetKcal).clamp(0.0, 1.0).toDouble();
-            final statusColor = _goalStatusColor(ratio);
-            final showStatusCircle = hasRecord || day.isToday;
+                : (kcal / targetKcal).toDouble();
+            final statusColor = _goalStatusColor(rawRatio, goalType);
+            final circleColor = isFuture
+                ? const Color(0xFFEDEFEA)
+                : hasRecord
+                ? statusColor
+                : const Color(0xFFEDEFEA);
             final foreground = isFuture
                 ? const Color(0xFFC8CDC7)
-                : showStatusCircle
+                : hasRecord
                 ? Colors.white
-                : const Color(0xFF2F3F2F);
+                : const Color(0xFFC8CDC7);
             final muted = isFuture
                 ? const Color(0xFFC8CDC7)
-                : day.isToday
+                : isSelected
                 ? Colors.white.withValues(alpha: 0.88)
                 : const Color(0xFFA0A89A);
 
@@ -383,12 +1038,10 @@ class _WeeklyCalendar extends StatelessWidget {
                   margin: EdgeInsets.symmetric(horizontal: 2 * scale),
                   padding: EdgeInsets.symmetric(vertical: 6 * scale),
                   decoration: BoxDecoration(
-                    color: day.isToday
+                    color: isSelected
                         ? const Color(0xFF696D72)
-                        : isSelected
-                        ? const Color(0xFFF1F4EC)
                         : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20 * scale),
+                    borderRadius: BorderRadius.circular(17 * scale),
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -397,7 +1050,7 @@ class _WeeklyCalendar extends StatelessWidget {
                         day.dayLabel,
                         style: AppTypography.caption.copyWith(
                           fontSize: 10.5 * scale,
-                          fontWeight: day.isToday
+                          fontWeight: isSelected
                               ? AppTypography.bold
                               : AppTypography.medium,
                           color: muted,
@@ -409,11 +1062,7 @@ class _WeeklyCalendar extends StatelessWidget {
                         height: 39 * scale,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: isFuture
-                              ? const Color(0xFFEDEFEA)
-                              : showStatusCircle
-                              ? statusColor
-                              : Colors.transparent,
+                          color: circleColor,
                         ),
                         alignment: Alignment.center,
                         child: Text(
@@ -432,7 +1081,7 @@ class _WeeklyCalendar extends StatelessWidget {
                           fontSize: 10.5 * scale,
                           color: isFuture
                               ? const Color(0xFFC8CDC7)
-                              : day.isToday
+                              : isSelected
                               ? Colors.white.withValues(alpha: 0.9)
                               : const Color(0xFF9BA397),
                         ),
@@ -449,17 +1098,20 @@ class _WeeklyCalendar extends StatelessWidget {
   }
 }
 
-Color _goalStatusColor(double ratio) {
-  if (ratio >= 0.9) return const Color(0xFF24C96B);
-  if (ratio >= 0.75) return const Color(0xFFE7D94A);
-  if (ratio >= 0.5) return const Color(0xFFE7D94A);
-  return const Color(0xFFFF6B5F);
+Color _goalStatusColor(double ratio, String goalType) {
+  return switch (CalorieGoalRules.statusForRatio(ratio, goalType)) {
+    CalorieGoalStatus.danger => const Color(0xFFFF6B5F),
+    CalorieGoalStatus.low => AppColors.warning,
+    CalorieGoalStatus.achieved => const Color(0xFF24C96B),
+    CalorieGoalStatus.over => AppColors.warning,
+  };
 }
 
 class _CalorieHero extends StatefulWidget {
   final double scale;
   final int kcal;
   final int targetKcal;
+  final String goalType;
   final int progressPercent;
   final int remainingKcal;
 
@@ -467,6 +1119,7 @@ class _CalorieHero extends StatefulWidget {
     required this.scale,
     required this.kcal,
     required this.targetKcal,
+    required this.goalType,
     required this.progressPercent,
     required this.remainingKcal,
   });
@@ -512,22 +1165,33 @@ class _CalorieHeroState extends State<_CalorieHero>
   }
 
   int _milestoneFor(int percent) {
-    if (percent >= 100) return 100;
+    final range = CalorieGoalRules.rangeFor(widget.goalType);
+    final ratio = percent / 100;
+    if (range.contains(ratio)) return 100;
+    if (ratio > range.maxRatio) return 0;
     if (percent >= 75) return 75;
     if (percent >= 50) return 50;
     return 0;
   }
 
   String _assetForProgress(int percent) {
-    if (percent >= 90) return 'assets/logo/calorie_mascot_100.png';
+    final range = CalorieGoalRules.rangeFor(widget.goalType);
+    final ratio = percent / 100;
+    if (range.contains(ratio)) return 'assets/logo/calorie_mascot_100.png';
+    if (ratio > range.maxRatio) return 'assets/logo/calorie_mascot_0.png';
     if (percent >= 75) return 'assets/logo/calorie_mascot_75.png';
     if (percent >= 50) return 'assets/logo/calorie_mascot_50.png';
     return 'assets/logo/calorie_mascot_0.png';
   }
 
   String _encouragementFor(int percent) {
-    if (percent >= 90) {
+    final range = CalorieGoalRules.rangeFor(widget.goalType);
+    final ratio = percent / 100;
+    if (range.contains(ratio)) {
       return '\uC624\uB298 \uBAA9\uD45C \uB2EC\uC131, \uC815\uB9D0 \uC798\uD588\uC5B4\uC694';
+    }
+    if (ratio > range.maxRatio) {
+      return '목표 칼로리를 초과했어요,\n다음엔 조금 가볍게 드세요!';
     }
     if (percent >= 75) {
       return '\uAC70\uC758 \uB2E4 \uC654\uC5B4\uC694, \uC870\uAE08\uB9CC \uB354!';
@@ -569,11 +1233,11 @@ class _CalorieHeroState extends State<_CalorieHero>
         child: Stack(
           children: [
             Positioned(
-              right: -18 * widget.scale,
-              top: 30 * widget.scale,
+              right: -4 * widget.scale,
+              top: 37 * widget.scale,
               child: Container(
-                width: 185 * widget.scale,
-                height: 185 * widget.scale,
+                width: 168 * widget.scale,
+                height: 168 * widget.scale,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: const Color(0xFF277834).withValues(alpha: 0.34),
@@ -581,11 +1245,11 @@ class _CalorieHeroState extends State<_CalorieHero>
               ),
             ),
             Positioned(
-              right: 8.5 * widget.scale,
-              top: 56.5 * widget.scale,
+              right: 20 * widget.scale,
+              top: 60 * widget.scale,
               child: Container(
-                width: 132 * widget.scale,
-                height: 132 * widget.scale,
+                width: 122 * widget.scale,
+                height: 122 * widget.scale,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: const Color(0xFFE8F5D4).withValues(alpha: 0.16),
@@ -593,11 +1257,11 @@ class _CalorieHeroState extends State<_CalorieHero>
               ),
             ),
             Positioned(
-              right: -18 * widget.scale,
-              top: 30 * widget.scale,
+              right: -4 * widget.scale,
+              top: 37 * widget.scale,
               child: SizedBox(
-                width: 185 * widget.scale,
-                height: 185 * widget.scale,
+                width: 168 * widget.scale,
+                height: 168 * widget.scale,
                 child: CustomPaint(
                   painter: _CircularGoalArcPainter(
                     progress: ratio,
@@ -608,8 +1272,8 @@ class _CalorieHeroState extends State<_CalorieHero>
               ),
             ),
             Positioned(
-              right: 8.5 * widget.scale,
-              top: 56.5 * widget.scale,
+              right: 15 * widget.scale,
+              top: 55 * widget.scale,
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 360),
                 switchInCurve: Curves.easeOutBack,
@@ -623,8 +1287,8 @@ class _CalorieHeroState extends State<_CalorieHero>
                 child: Image.asset(
                   mascotAsset,
                   key: ValueKey(mascotAsset),
-                  width: 132 * widget.scale,
-                  height: 132 * widget.scale,
+                  width: 122 * widget.scale,
+                  height: 122 * widget.scale,
                   fit: BoxFit.contain,
                 ),
               ),
@@ -647,10 +1311,10 @@ class _CalorieHeroState extends State<_CalorieHero>
             ),
             Padding(
               padding: EdgeInsets.fromLTRB(
-                24 * widget.scale,
-                27 * widget.scale,
-                155 * widget.scale,
                 22 * widget.scale,
+                25 * widget.scale,
+                145 * widget.scale,
+                20 * widget.scale,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -658,18 +1322,18 @@ class _CalorieHeroState extends State<_CalorieHero>
                   Text(
                     '\uC624\uB298 \uBA39\uC740 \uCE7C\uB85C\uB9AC',
                     style: AppTypography.body.copyWith(
-                      fontSize: 14 * widget.scale,
+                      fontSize: 13 * widget.scale,
                       color: Colors.white.withValues(alpha: 0.92),
                     ),
                   ),
-                  SizedBox(height: 11 * widget.scale),
+                  SizedBox(height: 9 * widget.scale),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
                         '${widget.kcal}',
                         style: AppTypography.display.copyWith(
-                          fontSize: 47 * widget.scale,
+                          fontSize: 43 * widget.scale,
                           height: 0.9,
                           color: Colors.white,
                           letterSpacing: 0,
@@ -683,18 +1347,18 @@ class _CalorieHeroState extends State<_CalorieHero>
                         child: Text(
                           'kcal',
                           style: AppTypography.title.copyWith(
-                            fontSize: 16 * widget.scale,
+                            fontSize: 14 * widget.scale,
                             color: Colors.white,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  SizedBox(height: 10 * widget.scale),
+                  SizedBox(height: 8 * widget.scale),
                   Container(
                     padding: EdgeInsets.symmetric(
-                      horizontal: 11 * widget.scale,
-                      vertical: 5 * widget.scale,
+                      horizontal: 10 * widget.scale,
+                      vertical: 4 * widget.scale,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.92),
@@ -703,27 +1367,28 @@ class _CalorieHeroState extends State<_CalorieHero>
                     child: Text(
                       '\uBAA9\uD45C ${widget.targetKcal} kcal',
                       style: AppTypography.caption.copyWith(
-                        fontSize: 11.5 * widget.scale,
+                        fontSize: 10.5 * widget.scale,
                         fontWeight: AppTypography.bold,
                         color: const Color(0xFF459E42),
                         height: 1,
                       ),
                     ),
                   ),
-                  SizedBox(height: 7 * widget.scale),
+                  SizedBox(height: 6 * widget.scale),
                   Text(
                     encouragement,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: 2,
+                    overflow: TextOverflow.visible,
                     style: AppTypography.caption.copyWith(
-                      fontSize: 11 * widget.scale,
+                      fontSize: 10 * widget.scale,
                       color: Colors.white.withValues(alpha: 0.8),
                       fontWeight: AppTypography.medium,
+                      height: 1.25,
                     ),
                   ),
                   const Spacer(),
                   SizedBox(
-                    width: 160 * widget.scale,
+                    width: 145 * widget.scale,
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(999),
                       child: LinearProgressIndicator(
@@ -743,7 +1408,7 @@ class _CalorieHeroState extends State<_CalorieHero>
                         TextSpan(
                           text: '${widget.progressPercent}%',
                           style: AppTypography.h2.copyWith(
-                            fontSize: 22 * widget.scale,
+                            fontSize: 20 * widget.scale,
                             color: heroProgressColor,
                             height: 1,
                           ),
@@ -751,7 +1416,7 @@ class _CalorieHeroState extends State<_CalorieHero>
                         TextSpan(
                           text: ' \uB2EC\uC131',
                           style: AppTypography.body.copyWith(
-                            fontSize: 13.5 * widget.scale,
+                            fontSize: 12.5 * widget.scale,
                             color: Colors.white.withValues(alpha: 0.9),
                             fontWeight: AppTypography.bold,
                             height: 1,
@@ -764,7 +1429,7 @@ class _CalorieHeroState extends State<_CalorieHero>
                   Text(
                     '${widget.remainingKcal} kcal \uB0A8\uC558\uC5B4\uC694',
                     style: AppTypography.body.copyWith(
-                      fontSize: 13.5 * widget.scale,
+                      fontSize: 12.5 * widget.scale,
                       color: Colors.white.withValues(alpha: 0.86),
                       height: 1.1,
                     ),
@@ -884,9 +1549,9 @@ class _CircularGoalArcPainter extends CustomPainter {
 
 class _MacroSummaryCard extends StatelessWidget {
   final double scale;
-  final int carb;
-  final int protein;
-  final int fat;
+  final double carb;
+  final double protein;
+  final double fat;
   final int targetCarb;
   final int targetProtein;
   final int targetFat;
@@ -969,7 +1634,7 @@ class _MacroColumn extends StatelessWidget {
   final double scale;
   final Color color;
   final String label;
-  final int value;
+  final double value;
   final int total;
 
   const _MacroColumn({
@@ -1005,7 +1670,7 @@ class _MacroColumn extends StatelessWidget {
           text: TextSpan(
             children: [
               TextSpan(
-                text: '$value',
+                text: value.toStringAsFixed(1),
                 style: AppTypography.h2.copyWith(
                   fontSize: 21 * scale,
                   color: const Color(0xFF2F3F2F),
@@ -1043,25 +1708,31 @@ class _MealRecordCard extends StatelessWidget {
   final List<MealEntry> records;
   final List<MealEntry> allRecords;
   final bool isLoading;
+  final int? deletingRecordId;
   final VoidCallback onToggleExpanded;
   final ValueChanged<String> onSelectMealType;
+  final ValueChanged<MealEntry> onDeleteRecord;
   final List<String> mealOrder;
 
   const _MealRecordCard({
+    super.key,
     required this.scale,
     required this.expanded,
     required this.selectedMealType,
     required this.records,
     required this.allRecords,
     required this.isLoading,
+    required this.deletingRecordId,
     required this.onToggleExpanded,
     required this.onSelectMealType,
+    required this.onDeleteRecord,
     required this.mealOrder,
   });
 
   @override
   Widget build(BuildContext context) {
     return AppCard(
+      onTap: onToggleExpanded,
       borderRadius: BorderRadius.circular(25 * scale),
       padding: EdgeInsets.fromLTRB(
         16 * scale,
@@ -1071,66 +1742,47 @@ class _MealRecordCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          InkWell(
-            onTap: onToggleExpanded,
-            borderRadius: BorderRadius.circular(20 * scale),
-            child: Row(
-              children: [
-                Container(
-                  width: 38 * scale,
-                  height: 38 * scale,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFA8C985),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.restaurant_rounded,
-                    color: Colors.white,
-                    size: 20 * scale,
-                  ),
+          Row(
+            children: [
+              Container(
+                width: 38 * scale,
+                height: 38 * scale,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFA8C985),
+                  shape: BoxShape.circle,
                 ),
-                SizedBox(width: 11 * scale),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '\uC2DD\uC0AC \uAE30\uB85D',
-                        style: AppTypography.title.copyWith(
-                          fontSize: 15 * scale,
-                          color: const Color(0xFF3B4636),
-                        ),
+                child: Icon(
+                  Icons.restaurant_rounded,
+                  color: Colors.white,
+                  size: 20 * scale,
+                ),
+              ),
+              SizedBox(width: 11 * scale),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '\uC2DD\uC0AC \uAE30\uB85D',
+                      style: AppTypography.title.copyWith(
+                        fontSize: 15 * scale,
+                        color: const Color(0xFF3B4636),
                       ),
-                      SizedBox(height: 2 * scale),
-                      Text(
-                        '\uD1A0\uAE00\uD558\uBA74 \uC544\uCE68\u00B7\uC810\uC2EC\u00B7\uC800\uB141\u00B7\uAC04\uC2DD \uAE30\uB85D\uC774 \uD3BC\uCCD0\uC838\uC694',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTypography.caption.copyWith(
-                          fontSize: 10 * scale,
-                          color: const Color(0xFFA0A89A),
-                        ),
+                    ),
+                    SizedBox(height: 2 * scale),
+                    Text(
+                      '\uB204\uB974\uBA74 \uC544\uCE68\u00B7\uC810\uC2EC\u00B7\uC800\uB141\u00B7\uAC04\uC2DD \uAE30\uB85D\uC744 \uD655\uC778\uD574\uC694',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.caption.copyWith(
+                        fontSize: 10 * scale,
+                        color: const Color(0xFFA0A89A),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Container(
-                  width: 33 * scale,
-                  height: 33 * scale,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFF8F9F2),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: const Color(0xFF9BA591),
-                    size: 22 * scale,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
           SizedBox(height: 12 * scale),
           const Divider(color: Color(0xFFEDEFE7), height: 1),
@@ -1139,16 +1791,12 @@ class _MealRecordCard extends StatelessWidget {
             scale: scale,
             records: allRecords,
             mealOrder: mealOrder,
+            selectedMealType: selectedMealType,
+            expanded: expanded,
+            onSelectMealType: onSelectMealType,
           ),
           if (expanded) ...[
             SizedBox(height: 12 * scale),
-            _MealTypeTabs(
-              scale: scale,
-              mealOrder: mealOrder,
-              selectedMealType: selectedMealType,
-              onSelectMealType: onSelectMealType,
-            ),
-            SizedBox(height: 10 * scale),
             if (isLoading)
               _EmptyMeal(scale: scale, selectedMealType: '\uB85C\uB529 \uC911')
             else if (records.isEmpty)
@@ -1157,7 +1805,12 @@ class _MealRecordCard extends StatelessWidget {
               ...records.map(
                 (record) => Padding(
                   padding: EdgeInsets.only(bottom: 8 * scale),
-                  child: _MealRow(scale: scale, record: record),
+                  child: _MealRow(
+                    scale: scale,
+                    record: record,
+                    isDeleting: deletingRecordId == record.recordId,
+                    onDelete: () => onDeleteRecord(record),
+                  ),
                 ),
               ),
           ],
@@ -1171,19 +1824,28 @@ class _MealCounterRow extends StatelessWidget {
   final double scale;
   final List<MealEntry> records;
   final List<String> mealOrder;
+  final String selectedMealType;
+  final bool expanded;
+  final ValueChanged<String> onSelectMealType;
 
   const _MealCounterRow({
     required this.scale,
     required this.records,
     required this.mealOrder,
+    required this.selectedMealType,
+    required this.expanded,
+    required this.onSelectMealType,
   });
 
   @override
   Widget build(BuildContext context) {
+    final visibleRecords = records
+        .where((meal) => mealOrder.contains(meal.mealType))
+        .toList();
     final counters = [
       _Counter(
         label: '\uAE30\uB85D\uB428',
-        value: records.length,
+        value: visibleRecords.length,
         flex: 2,
         showDot: true,
       ),
@@ -1197,39 +1859,64 @@ class _MealCounterRow extends StatelessWidget {
 
     return Row(
       children: counters.map((counter) {
+        final isMealCounter = mealOrder.contains(counter.label);
+        final isSelected = expanded && selectedMealType == counter.label;
         return Expanded(
           flex: counter.flex,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (counter.showDot) ...[
-                Icon(
-                  Icons.circle,
-                  size: 6 * scale,
-                  color: const Color(0xFF9BC56D),
-                ),
-                SizedBox(width: 5 * scale),
-              ],
-              Column(
+          child: InkWell(
+            onTap: isMealCounter ? () => onSelectMealType(counter.label) : null,
+            borderRadius: BorderRadius.circular(14 * scale),
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            hoverColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 90),
+              padding: EdgeInsets.symmetric(vertical: 6 * scale),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? const Color(0xFFF2F5EC)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(14 * scale),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    counter.label,
-                    style: AppTypography.caption.copyWith(
-                      fontSize: 10 * scale,
-                      color: const Color(0xFF9AA394),
+                  if (counter.showDot) ...[
+                    Icon(
+                      Icons.circle,
+                      size: 6 * scale,
+                      color: const Color(0xFF9BC56D),
                     ),
-                  ),
-                  SizedBox(height: 4 * scale),
-                  Text(
-                    '${counter.value}',
-                    style: AppTypography.h2.copyWith(
-                      fontSize: 14 * scale,
-                      color: const Color(0xFF83AF5B),
-                    ),
+                    SizedBox(width: 5 * scale),
+                  ],
+                  Column(
+                    children: [
+                      Text(
+                        counter.label,
+                        style: AppTypography.caption.copyWith(
+                          fontSize: 10 * scale,
+                          color: isSelected
+                              ? const Color(0xFF6D8B55)
+                              : const Color(0xFF9AA394),
+                          fontWeight: isSelected
+                              ? AppTypography.bold
+                              : AppTypography.medium,
+                        ),
+                      ),
+                      SizedBox(height: 4 * scale),
+                      Text(
+                        '${counter.value}',
+                        style: AppTypography.h2.copyWith(
+                          fontSize: 14 * scale,
+                          color: const Color(0xFF83AF5B),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
+            ),
           ),
         );
       }).toList(),
@@ -1237,68 +1924,18 @@ class _MealCounterRow extends StatelessWidget {
   }
 }
 
-class _MealTypeTabs extends StatelessWidget {
-  final double scale;
-  final List<String> mealOrder;
-  final String selectedMealType;
-  final ValueChanged<String> onSelectMealType;
-
-  const _MealTypeTabs({
-    required this.scale,
-    required this.mealOrder,
-    required this.selectedMealType,
-    required this.onSelectMealType,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.all(4 * scale),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF2F5EC),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        children: mealOrder.map((label) {
-          final isSelected = selectedMealType == label;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onSelectMealType(label),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: EdgeInsets.symmetric(vertical: 7 * scale),
-                decoration: BoxDecoration(
-                  color: isSelected ? Colors.white : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                  boxShadow: isSelected ? AppColors.cardShadow : null,
-                ),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: AppTypography.body.copyWith(
-                    fontSize: 11 * scale,
-                    color: isSelected
-                        ? const Color(0xFF6D8B55)
-                        : const Color(0xFF98A18F),
-                    fontWeight: isSelected
-                        ? AppTypography.bold
-                        : AppTypography.medium,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-}
-
 class _MealRow extends StatelessWidget {
   final double scale;
   final MealEntry record;
+  final bool isDeleting;
+  final VoidCallback onDelete;
 
-  const _MealRow({required this.scale, required this.record});
+  const _MealRow({
+    required this.scale,
+    required this.record,
+    required this.isDeleting,
+    required this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1318,6 +1955,10 @@ class _MealRow extends StatelessWidget {
             color: const Color(0xFF9AC46D),
             size: 15 * scale,
           ),
+          if (record.imageKey != null) ...[
+            SizedBox(width: 7 * scale),
+            _MealImageThumb(scale: scale, imageKey: record.imageKey!),
+          ],
           SizedBox(width: 8 * scale),
           Expanded(
             child: Text(
@@ -1326,14 +1967,132 @@ class _MealRow extends StatelessWidget {
             ),
           ),
           Text(
-            '${record.kcal} kcal',
+            FoodSourceType.kcalLabel(record.kcal, record.sourceType),
             style: AppTypography.body.copyWith(
               fontSize: 12 * scale,
               fontWeight: AppTypography.bold,
               color: const Color(0xFF52644A),
             ),
           ),
+          SizedBox(width: 6 * scale),
+          SizedBox(
+            width: 30 * scale,
+            height: 30 * scale,
+            child: IconButton(
+              onPressed: isDeleting ? null : onDelete,
+              padding: EdgeInsets.zero,
+              tooltip: '식사 기록 삭제',
+              icon: isDeleting
+                  ? SizedBox(
+                      width: 14 * scale,
+                      height: 14 * scale,
+                      child: const CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.delete_outline_rounded,
+                      size: 17 * scale,
+                      color: const Color(0xFFC66B62),
+                    ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _MealImageThumb extends StatefulWidget {
+  final double scale;
+  final String imageKey;
+
+  const _MealImageThumb({required this.scale, required this.imageKey});
+
+  @override
+  State<_MealImageThumb> createState() => _MealImageThumbState();
+}
+
+class _MealImageThumbState extends State<_MealImageThumb> {
+  static final Map<String, FoodImageData?> _imageCache = {};
+  static final Map<String, Future<FoodImageData?>> _imageFutureCache = {};
+
+  late Future<FoodImageData?> _imageFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _imageFuture = _loadImage(widget.imageKey);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MealImageThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageKey != widget.imageKey) {
+      _imageFuture = _loadImage(widget.imageKey);
+    }
+  }
+
+  Future<FoodImageData?> _loadImage(String imageKey) {
+    if (_imageCache.containsKey(imageKey)) {
+      return Future.value(_imageCache[imageKey]);
+    }
+
+    return _imageFutureCache.putIfAbsent(imageKey, () async {
+      try {
+        final image = await FoodService.fetchFoodImage(imageKey);
+        _imageCache[imageKey] = image;
+        return image;
+      } finally {
+        _imageFutureCache.remove(imageKey);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cachedImage = _imageCache[widget.imageKey];
+    if (cachedImage != null) {
+      return _image(cachedImage);
+    }
+
+    return FutureBuilder<FoodImageData?>(
+      future: _imageFuture,
+      builder: (context, snapshot) {
+        final image = snapshot.data;
+        if (image == null) {
+          return _placeholder();
+        }
+
+        return _image(image);
+      },
+    );
+  }
+
+  Widget _image(FoodImageData image) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8 * widget.scale),
+      child: Image.memory(
+        image.bytes,
+        width: 34 * widget.scale,
+        height: 34 * widget.scale,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _placeholder(),
+      ),
+    );
+  }
+
+  Widget _placeholder() {
+    return Container(
+      width: 34 * widget.scale,
+      height: 34 * widget.scale,
+      decoration: BoxDecoration(
+        color: const Color(0xFFEDEFE7),
+        borderRadius: BorderRadius.circular(8 * widget.scale),
+      ),
+      child: Icon(
+        Icons.image_rounded,
+        size: 16 * widget.scale,
+        color: const Color(0xFF9AA394),
       ),
     );
   }

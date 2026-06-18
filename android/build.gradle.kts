@@ -1,3 +1,6 @@
+// File description: Defines shared Android Gradle build behavior for the whole Android project. It
+// centralizes build directory setup and cleanup behavior for subprojects.
+
 allprojects {
     repositories {
         google()

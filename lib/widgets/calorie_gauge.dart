@@ -1,3 +1,6 @@
+// File description: Reusable calorie progress gauge widget. It visualizes consumed calories against the
+// daily target so the user can understand progress quickly.
+
 /*
   칼로리 게이지(원형 프로그레스) 위젯입니다.
 

@@ -1,3 +1,6 @@
+// File description: Common section label widget. It provides consistent typography and spacing for titles
+// that divide screen content into groups.
+
 /*
   섹션 제목 라벨 컴포넌트입니다.
 

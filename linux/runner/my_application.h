@@ -1,3 +1,6 @@
+// File description: Header for the Linux GTK application wrapper. It declares the custom application type
+// used by the Linux runner.
+
 #ifndef FLUTTER_MY_APPLICATION_H_
 #define FLUTTER_MY_APPLICATION_H_
 

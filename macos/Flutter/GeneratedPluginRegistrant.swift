@@ -1,3 +1,6 @@
+// File description: Generated macOS plugin registration file. It connects any Flutter plugins used by the
+// app to the macOS Flutter engine.
+
 //
 //  Generated file. Do not edit.
 //

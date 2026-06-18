@@ -1,3 +1,6 @@
+// File description: Common card container widget. It standardizes surface color, border radius, shadow, and
+// padding for grouped UI content.
+
 /*
   앱 공통 카드(컨테이너) 컴포넌트입니다.
 

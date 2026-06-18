@@ -1,3 +1,6 @@
+// File description: Reusable bottom navigation widget for main app tabs. It displays tab icons and labels
+// and communicates the selected destination back to the shell.
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -7,10 +10,14 @@ import '../tokens/app_typography.dart';
 
 class AppBottomNav extends StatelessWidget {
   final int currentIndex;
+  final ValueChanged<int> onSelectIndex;
 
-  const AppBottomNav({super.key, required this.currentIndex});
+  const AppBottomNav({
+    super.key,
+    required this.currentIndex,
+    required this.onSelectIndex,
+  });
 
-  static const _paths = ['/', '/weight', '/meal-plan', '/profile'];
   static const _labels = [
     '\uD648',
     '\uCCB4\uC911',
@@ -41,13 +48,13 @@ class AppBottomNav extends StatelessWidget {
                 label: _labels[0],
                 icon: _icons[0],
                 isActive: currentIndex == 0,
-                onTap: () => context.go(_paths[0]),
+                onTap: () => onSelectIndex(0),
               ),
               _NavTab(
                 label: _labels[1],
                 icon: _icons[1],
                 isActive: currentIndex == 1,
-                onTap: () => context.go(_paths[1]),
+                onTap: () => onSelectIndex(1),
               ),
               Expanded(
                 child: Center(
@@ -82,13 +89,13 @@ class AppBottomNav extends StatelessWidget {
                 label: _labels[2],
                 icon: _icons[2],
                 isActive: currentIndex == 2,
-                onTap: () => context.go(_paths[2]),
+                onTap: () => onSelectIndex(2),
               ),
               _NavTab(
                 label: _labels[3],
                 icon: _icons[3],
                 isActive: currentIndex == 3,
-                onTap: () => context.go(_paths[3]),
+                onTap: () => onSelectIndex(3),
               ),
             ],
           ),

@@ -1,7 +1,11 @@
+// File description: Statistics screen for reviewing nutrition and weight trends. It presents historical
+// intake, goal progress, and body-weight information in summary form.
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../data/calorie_goal_rules.dart';
 import '../data/user_data_service.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
@@ -33,58 +37,28 @@ class _StatsScreenState extends State<StatsScreen> {
     );
   }).toList();
 
-  int get _recordDays => _days.where((day) => day.kcal > 0).length;
-  int get _goalAchievedDays =>
-      _days.where((day) => day.targetKcal > 0 && day.kcal >= day.targetKcal).length;
-  int get _currentStreak {
-    var streak = 0;
-    for (final day in _days.reversed) {
-      if (day.targetKcal <= 0 || day.kcal < day.targetKcal) break;
-      streak++;
-    }
-    return streak;
-  }
+  int get _recordDays => _data.totalRecordDays;
+  int get _goalAchievedDays => _data.displayTotalGoalAchievedDays();
+  int get _currentStreak =>
+      _data.displayCurrentGoalStreak(today: DateTime.now());
+  int get _maxStreak => _data.displayMaxGoalStreakDays();
 
-  int get _maxStreak {
-    var max = 0;
-    var current = 0;
-    for (final day in _days) {
-      if (day.targetKcal > 0 && day.kcal >= day.targetKcal) {
-        current++;
-        if (current > max) max = current;
-      } else {
-        current = 0;
-      }
-    }
-    return max;
-  }
-
-  int get _avgCarb {
-    final recorded = _days.where((day) => day.kcal > 0).toList();
-    if (recorded.isEmpty) return 0;
-    final total = recorded.fold<int>(0, (sum, day) => sum + day.carb);
-    return (total / recorded.length).round();
-  }
-
-  int get _avgProtein {
-    final recorded = _days.where((day) => day.kcal > 0).toList();
-    if (recorded.isEmpty) return 0;
-    final total = recorded.fold<int>(0, (sum, day) => sum + day.protein);
-    return (total / recorded.length).round();
-  }
-
-  int get _avgFat {
-    final recorded = _days.where((day) => day.kcal > 0).toList();
-    if (recorded.isEmpty) return 0;
-    final total = recorded.fold<int>(0, (sum, day) => sum + day.fat);
-    return (total / recorded.length).round();
-  }
+  int get _avgCarb => _averageMacro((day) => day.carb);
+  int get _avgProtein => _averageMacro((day) => day.protein);
+  int get _avgFat => _averageMacro((day) => day.fat);
 
   int get _goalKcal {
     for (final day in _days) {
       if (day.targetKcal > 0) return day.targetKcal;
     }
     return 0;
+  }
+
+  int _averageMacro(double Function(_DayStat day) readValue) {
+    final recorded = _days.where((day) => day.kcal > 0).toList();
+    if (recorded.isEmpty) return 0;
+    final total = recorded.fold<double>(0, (sum, day) => sum + readValue(day));
+    return (total / recorded.length).round();
   }
 
   @override
@@ -120,13 +94,13 @@ class _StatsScreenState extends State<StatsScreen> {
           Row(
             children: [
               _StatTile(
-                label: '기록 일수',
+                label: '전체 기록 일수',
                 value: _isLoading ? '-' : '$_recordDays일',
                 icon: Icons.edit_note_rounded,
               ),
               const SizedBox(width: AppSpacing.md),
               _StatTile(
-                label: '목표 달성',
+                label: '전체 목표 달성',
                 value: _isLoading ? '-' : '$_goalAchievedDays일',
                 icon: Icons.flag_rounded,
               ),
@@ -155,21 +129,25 @@ class _StatsScreenState extends State<StatsScreen> {
               children: [
                 Text('일일 칼로리', style: AppTypography.title),
                 Text(
-                  _goalKcal > 0 ? '목표 $_goalKcal kcal 기준' : '아직 목표 칼로리 데이터가 없어요',
+                  _goalKcal > 0
+                      ? '목표 $_goalKcal kcal 기준'
+                      : '아직 목표 칼로리 데이터가 없어요',
                   style: AppTypography.caption,
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 SizedBox(
                   height: 220,
-                  child: _isLoading ? const _ChartLoading() : _CalorieChart(days: _days),
+                  child: _isLoading
+                      ? const _ChartLoading()
+                      : _CalorieChart(days: _days, goalType: _data.goalType),
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: const [
-                    _LegendItem(color: AppColors.primary, label: '기록'),
+                    _LegendItem(color: AppColors.primary, label: '목표치 달성'),
                     SizedBox(width: AppSpacing.xl),
-                    _LegendItem(color: AppColors.danger, label: '초과'),
+                    _LegendItem(color: AppColors.danger, label: '목표 범위 밖'),
                   ],
                 ),
               ],
@@ -215,9 +193,9 @@ class _DayStat {
   final String label;
   final int kcal;
   final int targetKcal;
-  final int carb;
-  final int protein;
-  final int fat;
+  final double carb;
+  final double protein;
+  final double fat;
 
   const _DayStat({
     required this.label,
@@ -264,14 +242,17 @@ class _ChartLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(child: CircularProgressIndicator(color: AppColors.primary));
+    return const Center(
+      child: CircularProgressIndicator(color: AppColors.primary),
+    );
   }
 }
 
 class _CalorieChart extends StatelessWidget {
   final List<_DayStat> days;
+  final String goalType;
 
-  const _CalorieChart({required this.days});
+  const _CalorieChart({required this.days, required this.goalType});
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +287,10 @@ class _CalorieChart extends StatelessWidget {
               interval: maxY / 4,
               getTitlesWidget: (value, _) => Text(
                 '${value.toInt()}',
-                style: const TextStyle(fontSize: 10, color: AppColors.textMuted),
+                style: const TextStyle(
+                  fontSize: 10,
+                  color: AppColors.textMuted,
+                ),
               ),
             ),
           ),
@@ -346,7 +330,9 @@ class _CalorieChart extends StatelessWidget {
           horizontalLines: days.any((day) => day.targetKcal > 0)
               ? [
                   HorizontalLine(
-                    y: days.firstWhere((day) => day.targetKcal > 0).targetKcal
+                    y: days
+                        .firstWhere((day) => day.targetKcal > 0)
+                        .targetKcal
                         .toDouble(),
                     color: AppColors.danger,
                     strokeWidth: 1.5,
@@ -358,11 +344,15 @@ class _CalorieChart extends StatelessWidget {
         barGroups: days.asMap().entries.map((entry) {
           final day = entry.value;
           final kcal = day.kcal.toDouble();
-          final color = day.targetKcal > 0 && day.kcal > day.targetKcal
-              ? AppColors.danger
-              : kcal == 0
+          final color = kcal == 0
               ? AppColors.borderMid
-              : AppColors.primary;
+              : CalorieGoalRules.isAchieved(
+                  kcal: day.kcal,
+                  targetKcal: day.targetKcal,
+                  goalType: goalType,
+                )
+              ? AppColors.primary
+              : AppColors.danger;
           return BarChartGroupData(
             x: entry.key,
             barRods: [

@@ -1,3 +1,6 @@
+# File description: Configures Dart and Flutter static analysis for the project. It keeps linting rules and
+# analyzer behavior consistent across all source files.
+
 # This file configures the analyzer, which statically analyzes Dart code to
 # check for errors, warnings, and lints.
 #

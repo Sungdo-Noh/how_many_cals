@@ -1,3 +1,6 @@
+// File description: Reusable macro-nutrient bar widget. It visualizes carbohydrate, protein, and fat
+// proportions in a compact horizontal bar.
+
 /*
   탄수/단백질/지방 등 영양소 진행률을 표시하는 바(Progress) 컴포넌트입니다.
 

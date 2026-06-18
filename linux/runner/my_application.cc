@@ -1,3 +1,6 @@
+// File description: Implementation of the Linux GTK application wrapper. It creates the Flutter window,
+// registers plugins, and handles activation behavior.
+
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>

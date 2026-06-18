@@ -1,3 +1,6 @@
+// File description: Common list-row widget for compact information display. It aligns icons, labels,
+// supporting text, and trailing values in a reusable row layout.
+
 /*
   설정/리스트 화면에서 쓰는 "한 줄(Row) 아이템" 컴포넌트입니다.
 

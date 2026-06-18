@@ -1,3 +1,6 @@
+// File description: Design token file for app colors. It centralizes backgrounds, text colors, accents, and
+// status colors so the UI stays visually consistent.
+
 import 'package:flutter/material.dart';
 
 abstract final class AppColors {
@@ -32,6 +35,8 @@ abstract final class AppColors {
   static const Color danger = Color(0xFFD94343);
   static const Color dangerLight = Color(0xFFFFECEC);
   static const Color warning = Color(0xFFF2A65A);
+  static const Color warningDark = Color(0xFF9B5514);
+  static const Color warningLight = Color(0xFFFFF4E6);
   static const Color success = Color(0xFF4EAC43);
   static const Color info = Color(0xFF3D7CC9);
   static const Color indigo = Color(0xFF5C6BC0);

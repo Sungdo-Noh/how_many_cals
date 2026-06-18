@@ -1,3 +1,6 @@
+// File description: Defines resource identifiers for the Windows runner. The resource script uses these
+// constants to include icons and version resources in the executable.
+
 //{{NO_DEPENDENCIES}}
 // Microsoft Visual C++ generated include file.
 // Used by Runner.rc

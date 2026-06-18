@@ -1,3 +1,6 @@
+// File description: iOS application delegate for the Flutter runner. It registers Flutter plugins and
+// bridges the iOS app lifecycle into the Flutter engine startup flow.
+
 import Flutter
 import UIKit
 

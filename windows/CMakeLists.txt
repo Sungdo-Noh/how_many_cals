@@ -1,3 +1,6 @@
+# File description: Top-level CMake configuration for the Windows desktop build. It sets up the Flutter app
+# executable, install rules, and build subdirectories.
+
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
 project(how_many_cals LANGUAGES CXX)

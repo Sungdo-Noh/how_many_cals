@@ -1,3 +1,4 @@
+<!-- File description: Adds Android manifest settings that are used only for debug builds. It keeps development-only permissions and options separate from release configuration. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The INTERNET permission is required for development. Specifically,
          the Flutter tool needs it to communicate with the running application

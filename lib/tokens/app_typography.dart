@@ -1,3 +1,6 @@
+// File description: Design token file for text styles. It defines the app font family and reusable
+// typography styles for headings, body text, labels, and captions.
+
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
 

@@ -1,3 +1,6 @@
+// File description: Generated Linux plugin registration implementation. It registers each native plugin with
+// the Flutter engine at app startup.
+
 //
 //  Generated file. Do not edit.
 //

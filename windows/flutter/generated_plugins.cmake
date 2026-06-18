@@ -1,3 +1,6 @@
+# File description: Generated CMake plugin list for the Windows desktop build. It links Windows plugin
+# libraries and bundled plugin resources into the app.
+
 #
 # Generated file, do not edit.
 #

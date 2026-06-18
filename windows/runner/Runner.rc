@@ -1,3 +1,6 @@
+// File description: Windows resource script for the runner executable. It embeds the app icon and version
+// metadata into the compiled Windows application.
+
 // Microsoft Visual C++ generated resource script.
 //
 #pragma code_page(65001)

@@ -1,3 +1,6 @@
+// File description: Common screen header widget. It standardizes title, subtitle, and optional action
+// placement at the top of app screens.
+
 /*
   화면 상단 헤더(AppBar 대체/확장) 컴포넌트입니다.
 

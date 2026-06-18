@@ -1,3 +1,6 @@
+// File description: Native Linux desktop entry point. It creates the GTK application and runs the
+// Flutter-hosting application loop.
+
 #include "my_application.h"
 
 int main(int argc, char** argv) {

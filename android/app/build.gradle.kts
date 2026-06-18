@@ -1,3 +1,7 @@
+// File description: Defines the Android app module build configuration. It sets the application id, SDK
+// versions, Flutter integration, Kotlin settings, and build types used to produce Android
+// artifacts.
+
 plugins {
     id("com.android.application")
     id("kotlin-android")

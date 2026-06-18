@@ -1,3 +1,6 @@
+// File description: Local storage helper for onboarding state. It remembers whether the user has completed
+// first-run setup and stores small onboarding-related values.
+
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class OnboardingProfile {
   final String nickname;
   final String goal;
+  final String goalType;
   final double currentWeight;
   final double height;
   final double? targetWeight;
@@ -18,6 +22,7 @@ class OnboardingProfile {
   const OnboardingProfile({
     required this.nickname,
     required this.goal,
+    required this.goalType,
     required this.currentWeight,
     required this.height,
     required this.targetWeight,
@@ -32,6 +37,7 @@ class OnboardingProfile {
   Map<String, dynamic> toJson() => {
     'nickname': nickname,
     'goal': goal,
+    'goalType': goalType,
     'currentWeight': currentWeight,
     'height': height,
     'targetWeight': targetWeight,
@@ -47,6 +53,7 @@ class OnboardingProfile {
     return OnboardingProfile(
       nickname: json['nickname'] as String? ?? '',
       goal: json['goal'] as String? ?? '',
+      goalType: json['goalType'] as String? ?? _goalTypeFromGoal(json['goal']),
       currentWeight: (json['currentWeight'] as num?)?.toDouble() ?? 0,
       height: (json['height'] as num?)?.toDouble() ?? 0,
       targetWeight: (json['targetWeight'] as num?)?.toDouble(),
@@ -60,6 +67,15 @@ class OnboardingProfile {
       email: json['email'] as String? ?? '',
     );
   }
+}
+
+String _goalTypeFromGoal(dynamic goal) {
+  final value = goal?.toString().trim().toUpperCase() ?? '';
+  if (value == 'DIET' || value.contains('감량')) return 'DIET';
+  if (value == 'BULK' || value.contains('증량')) return 'BULK';
+  if (value == 'MAINTAIN' || value.contains('유지')) return 'MAINTAIN';
+  if (value == 'HABIT' || value.contains('습관')) return 'HABIT';
+  return 'HABIT';
 }
 
 abstract final class OnboardingStorage {
@@ -87,5 +103,11 @@ abstract final class OnboardingStorage {
     } catch (_) {}
 
     return null;
+  }
+
+  static Future<void> clearProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_profileKey);
+    await prefs.remove(_completedKey);
   }
 }

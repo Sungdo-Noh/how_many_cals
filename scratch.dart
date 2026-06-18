@@ -1,3 +1,7 @@
+// File description: Scratch file used for quick Dart or Flutter experiments during development. It is
+// separate from the production app flow and helps verify small ideas before moving them
+// into the main codebase.
+
 import 'dart:io';
 
 void main() {

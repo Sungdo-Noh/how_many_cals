@@ -1,3 +1,6 @@
+// File description: Common app button widget. It applies consistent sizing, colors, loading or disabled
+// behavior, and text style to primary actions.
+
 /*
   앱 공통 버튼 컴포넌트입니다.
 

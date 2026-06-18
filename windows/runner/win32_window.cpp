@@ -1,3 +1,6 @@
+// File description: Implementation of the reusable Win32 window wrapper. It manages Win32 API window
+// creation, DPI behavior, message routing, and visibility.
+
 #include "win32_window.h"
 
 #include <dwmapi.h>

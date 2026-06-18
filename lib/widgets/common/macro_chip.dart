@@ -1,3 +1,6 @@
+// File description: Reusable macro-nutrient chip widget. It displays a small nutrition value and label as a
+// compact badge-like UI element.
+
 /*
   영양소 칩(작은 카드) 컴포넌트입니다.
 

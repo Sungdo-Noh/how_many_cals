@@ -1,3 +1,6 @@
+// File description: Default XCTest file for the macOS runner target. It can be extended with tests for
+// macOS-specific app behavior.
+
 import Cocoa
 import FlutterMacOS
 import XCTest

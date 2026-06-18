@@ -1,3 +1,6 @@
+# File description: Generated CMake plugin list for the Linux desktop build. It links Linux plugin libraries
+# and bundled plugin resources into the app.
+
 #
 # Generated file, do not edit.
 #

@@ -1,3 +1,6 @@
+// File description: Design token file for corner radius values. It keeps cards, buttons, inputs, and other
+// rounded UI elements consistent across screens.
+
 import 'package:flutter/material.dart';
 
 abstract final class AppRadius {

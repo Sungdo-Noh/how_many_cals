@@ -1,8 +1,12 @@
+// File description: First-run setup screen for collecting user profile and goal information. It gathers body
+// data, calculates calorie targets, and saves the completed profile.
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/auth_service.dart';
 import '../data/onboarding_storage.dart';
+import '../data/weight_service.dart';
 import '../tokens/app_colors.dart';
 import '../tokens/app_radius.dart';
 import '../tokens/app_spacing.dart';
@@ -12,10 +16,7 @@ import '../widgets/common/app_button.dart';
 class OnboardingScreen extends StatefulWidget {
   final bool skipAccountStep;
 
-  const OnboardingScreen({
-    super.key,
-    this.skipAccountStep = false,
-  });
+  const OnboardingScreen({super.key, this.skipAccountStep = false});
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -49,6 +50,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _accountRegistered = false;
   String? _registeredEmail;
   String? _registeredPassword;
+  String? _footerWarningMessage;
 
   bool get _isLastStep => _step == _lastStep;
 
@@ -80,7 +82,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       context.go('/welcome');
       return;
     }
-    setState(() => _step -= 1);
+    setState(() {
+      _footerWarningMessage = null;
+      _step -= 1;
+    });
   }
 
   Future<void> _next() async {
@@ -89,6 +94,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _showSnack(message);
       return;
     }
+    _clearFooterWarning();
 
     if (_step == 0) {
       await _submitAccountStep();
@@ -106,7 +112,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _goalDurationWeeks ??= 12;
         _goalDurationController.text = '${_goalDurationWeeks!}';
       }
-      setState(() => _step += 1);
+      setState(() {
+        _footerWarningMessage = null;
+        _step += 1;
+      });
       return;
     }
 
@@ -125,12 +134,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         final currentWeight = _parseDecimal(_currentWeightController.text);
         final height = _parseDecimal(_heightController.text);
         if (currentWeight == null ||
-            currentWeight < 40 ||
-            currentWeight > 150) {
-          return '현재 체중은 40.0kg에서 150.0kg 사이로 입력해주세요.';
+            currentWeight < 20 ||
+            currentWeight > 300) {
+          return '현재 체중은 20.0kg에서 300.0kg 사이로 입력해주세요.';
         }
-        if (height == null || height < 120 || height > 230) {
-          return '키는 120.0cm에서 230.0cm 사이로 입력해주세요.';
+        if (height == null || height < 50 || height > 230) {
+          return '키는 50.0cm에서 230.0cm 사이로 입력해주세요.';
         }
         _currentWeight = currentWeight;
         _height = height;
@@ -142,8 +151,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           return '성별을 선택해주세요.';
         }
         final age = int.tryParse(_ageController.text.trim());
-        if (age == null || age < 14 || age > 100) {
-          return '나이는 14세에서 100세 사이의 정수로 입력해주세요.';
+        if (age == null || age < 1 || age > 120) {
+          return '나이는 1세에서 120세 사이의 정수로 입력해주세요.';
         }
         _age = age;
         return null;
@@ -167,6 +176,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     setState(() => _isLoading = true);
+    debugPrint('[OnboardingScreen] submitting account step email=$email');
     final signUp = await AuthService.signUp(email: email, password: password);
     if (!mounted) {
       return;
@@ -178,8 +188,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _accountRegistered = true;
         _registeredEmail = email;
         _registeredPassword = password;
+        _footerWarningMessage = null;
         _step += 1;
       });
+      return;
+    }
+
+    if (_isConnectionFailure(signUp)) {
+      setState(() => _isLoading = false);
+      _showSnack(signUp['message'] as String? ?? '서버 연결에 실패했어요.');
       return;
     }
 
@@ -190,7 +207,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
     setState(() => _isLoading = false);
     if (signIn['success'] == true) {
-      context.go('/');
+      // Check if profile is already filled; if so go home, else continue onboarding.
+      final existingProfile = await AuthService.fetchProfile();
+      if (!mounted) return;
+      if (AuthService.hasCompletedProfile(existingProfile)) {
+        context.go('/');
+      } else {
+        setState(() {
+          _accountRegistered = true;
+          _registeredEmail = email;
+          _registeredPassword = password;
+          _footerWarningMessage = null;
+          _step += 1;
+        });
+      }
       return;
     }
 
@@ -199,6 +229,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           signUp['message'] as String? ??
           '계정 확인에 실패했어요.',
     );
+  }
+
+  bool _isConnectionFailure(Map<String, dynamic> result) {
+    final code = result['code'];
+    return code == 'network_error' || code == 'invalid_response';
   }
 
   String? _validateAccountStep() {
@@ -252,8 +287,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     final targetWeight = _parseDecimal(_targetWeightController.text);
-    if (targetWeight == null || targetWeight < 40 || targetWeight > 150) {
-      return '목표 체중은 40.0kg에서 150.0kg 사이로 입력해주세요.';
+    if (targetWeight == null || targetWeight < 20 || targetWeight > 300) {
+      return '목표 체중은 20.0kg에서 300.0kg 사이로 입력해주세요.';
     }
 
     final durationWeeks = int.tryParse(_goalDurationController.text.trim());
@@ -298,10 +333,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     final minWeeks = (difference / 1.0).ceil().clamp(1, 104);
-    final maxWeeks = (difference < 2.0
-            ? 52
-            : (difference / 0.15).ceil())
-        .clamp(minWeeks, 104);
+    final maxWeeks = (difference < 2.0 ? 52 : (difference / 0.15).ceil()).clamp(
+      minWeeks,
+      104,
+    );
 
     if (durationWeeks < minWeeks) {
       return '${difference.toStringAsFixed(1)}kg 변화는 조금 빠른 편이에요. 최소 $minWeeks주 이상으로 잡아주세요.';
@@ -334,7 +369,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     return double.tryParse(value.trim());
   }
 
+  String _goalTypeValue(String? goal) {
+    return switch (goal) {
+      '체중 감량' => 'DIET',
+      '체중 유지' => 'MAINTAIN',
+      '체중 증량' => 'BULK',
+      '건강한 식습관 만들기' => 'HABIT',
+      _ => 'HABIT',
+    };
+  }
+
   Future<void> _submit() async {
+    // Ensure the user has a valid session before proceeding.
+    final hasSession = await AuthService.restoreSession();
+    if (!mounted) return;
+
+    if (!hasSession) {
+      _showSnack('로그인이 필요해요. 먼저 계정을 만들어주세요.');
+      context.go('/welcome');
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     final profile = await AuthService.updateProfile(
@@ -343,16 +398,43 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       age: _age,
       height: _height.round(),
       weight: _currentWeight.round(),
-      goal: _goal ?? '건강한 식습관 만들기',
-      goalWeight: _skipTargetWeight ? null : _targetWeight,
-      goalDurationWeeks: _skipTargetWeight ? null : _goalDurationWeeks,
+      goalType: _goalTypeValue(_goal),
       activityLevel: _activityLevel ?? 'MEDIUM',
-      dietInterests: _dietInterests.toList(),
     );
+
+    if (!mounted) return;
+
+    if (profile['success'] != true) {
+      setState(() => _isLoading = false);
+      _showSnack(profile['message'] as String? ?? '프로필은 나중에 다시 저장할 수 있어요.');
+      return;
+    }
+
+    final weightRecord = await WeightService.saveWeightRecord(
+      weight: _currentWeight,
+      recordedDate: DateTime.now(),
+    );
+    if (!mounted) return;
+    if (weightRecord['success'] != true) {
+      setState(() => _isLoading = false);
+      _showSnack(weightRecord['message'] as String? ?? '체중 기록을 저장하지 못했어요.');
+      return;
+    }
+
+    if (!_skipTargetWeight && _targetWeight != null) {
+      final goalWeight = await WeightService.saveGoalWeight(_targetWeight!);
+      if (!mounted) return;
+      if (goalWeight['success'] != true) {
+        setState(() => _isLoading = false);
+        _showSnack(goalWeight['message'] as String? ?? '목표 체중을 저장하지 못했어요.');
+        return;
+      }
+    }
 
     final localProfile = OnboardingProfile(
       nickname: _nicknameController.text.trim(),
       goal: _goal ?? '건강한 식습관 만들기',
+      goalType: _goalTypeValue(_goal),
       currentWeight: _currentWeight,
       height: _height,
       targetWeight: _skipTargetWeight ? null : _targetWeight,
@@ -368,63 +450,83 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (profile['success'] != true) {
-      _showSnack(profile['message'] as String? ?? '프로필은 나중에 다시 저장할 수 있어요.');
-    }
     context.go('/');
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppColors.danger),
-    );
+    setState(() => _footerWarningMessage = message);
+  }
+
+  void _clearFooterWarning() {
+    if (_footerWarningMessage == null) {
+      return;
+    }
+    setState(() => _footerWarningMessage = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _ProgressHeader(
-              currentStep: _step,
-              totalSteps: _lastStep + 1,
-              onBack: _previous,
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _isLoading) {
+          return;
+        }
+        _previous();
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _ProgressHeader(
+                currentStep: _step,
+                totalSteps: _lastStep + 1,
+                onBack: _previous,
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.screen,
+                    AppSpacing.lg,
+                    AppSpacing.screen,
+                    AppSpacing.xxl + bottomInset,
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: _buildStep(Key('step-$_step')),
+                  ),
+                ),
+              ),
+              Container(
+                color: AppColors.surface,
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.screen,
+                  AppSpacing.md,
                   AppSpacing.screen,
                   AppSpacing.lg,
-                  AppSpacing.screen,
-                  AppSpacing.xxl + bottomInset,
                 ),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: _buildStep(Key('step-$_step')),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_footerWarningMessage != null) ...[
+                      _InlineNotice(message: _footerWarningMessage!),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
+                    AppButton(
+                      label: _buttonLabel,
+                      fullWidth: true,
+                      size: ButtonSize.lg,
+                      enabled: !_isLoading,
+                      onPressed: _next,
+                    ),
+                  ],
                 ),
               ),
-            ),
-            Container(
-              color: AppColors.surface,
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.screen,
-                AppSpacing.md,
-                AppSpacing.screen,
-                AppSpacing.lg,
-              ),
-              child: AppButton(
-                label: _buttonLabel,
-                fullWidth: true,
-                size: ButtonSize.lg,
-                enabled: !_isLoading,
-                onPressed: _next,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -605,10 +707,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               _SegmentedCards(
                 label: '성별',
-                options: const {
-                  'MALE': '남성',
-                  'FEMALE': '여성',
-                },
+                options: const {'MALE': '남성', 'FEMALE': '여성'},
                 selected: _gender,
                 onChanged: (value) => setState(() => _gender = value),
               ),
@@ -628,11 +727,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           subtitle: '한 주 기준으로 편하게 골라주세요.',
           child: _OptionList(
             options: const [
-              _OptionData('거의 움직이지 않음', '대부분 앉아서 생활해요', '🪑', 'LOW'),
-              _OptionData('가벼운 활동', '가끔 산책하거나 가벼운 운동을 해요', '🚶', 'LIGHT'),
+              _OptionData('거의 움직이지 않음', '대부분 앉아서 생활해요', '🪑', 'MIN'),
+              _OptionData('가벼운 활동', '가끔 산책하거나 가벼운 운동을 해요', '🚶', 'LOW'),
               _OptionData('보통 활동', '주 2~3회 운동해요', '🏃', 'MEDIUM'),
               _OptionData('활동이 많은 편', '주 4~5회 운동하거나 많이 걸어요', '🥾', 'HIGH'),
-              _OptionData('매우 활동적', '운동량이 많거나 육체활동이 많아요', '🔥', 'VERY_HIGH'),
+              _OptionData('매우 활동적', '운동량이 많거나 육체활동이 많아요', '🔥', 'MAX'),
             ],
             selected: {_activityLevel},
             onTap: (value) => setState(() => _activityLevel = value),
@@ -976,9 +1075,9 @@ class _InlineNotice extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: AppColors.danger.withValues(alpha: 0.08),
+        color: AppColors.warningLight,
         borderRadius: AppRadius.bLg,
-        border: Border.all(color: AppColors.danger.withValues(alpha: 0.22)),
+        border: Border.all(color: AppColors.warning.withValues(alpha: 0.34)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -988,7 +1087,7 @@ class _InlineNotice extends StatelessWidget {
             child: Icon(
               Icons.warning_amber_rounded,
               size: 18,
-              color: AppColors.danger,
+              color: AppColors.warningDark,
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
@@ -996,7 +1095,7 @@ class _InlineNotice extends StatelessWidget {
             child: Text(
               message,
               style: AppTypography.caption.copyWith(
-                color: AppColors.danger,
+                color: AppColors.warningDark,
                 fontWeight: AppTypography.semibold,
               ),
             ),

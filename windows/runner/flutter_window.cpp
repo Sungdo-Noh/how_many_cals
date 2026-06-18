@@ -1,3 +1,6 @@
+// File description: Implementation of the Windows Flutter window wrapper. It creates the Flutter controller,
+// registers plugins, and connects resizing and rendering behavior.
+
 #include "flutter_window.h"
 
 #include <optional>

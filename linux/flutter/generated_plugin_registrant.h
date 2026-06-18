@@ -1,3 +1,6 @@
+// File description: Generated header that declares Linux Flutter plugin registration. The runner calls this
+// function during startup to attach native plugins.
+
 //
 //  Generated file. Do not edit.
 //

@@ -1,3 +1,6 @@
+# File description: CMake configuration that integrates the Flutter engine into the Linux build. It includes
+# generated Flutter files and exposes the Flutter library to the runner target.
+
 # This file controls Flutter-level build steps. It should not be edited.
 cmake_minimum_required(VERSION 3.10)
 

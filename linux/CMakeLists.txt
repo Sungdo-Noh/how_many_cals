@@ -1,3 +1,6 @@
+# File description: Top-level CMake configuration for the Linux desktop build. It defines the Flutter app
+# bundle, executable, install rules, and subdirectories needed for Linux output.
+
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.13)
 project(runner LANGUAGES CXX)

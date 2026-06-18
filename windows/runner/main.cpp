@@ -1,3 +1,6 @@
+// File description: Native Windows desktop entry point. It initializes COM, creates the Flutter window, and
+// runs the Win32 message loop.
+
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>

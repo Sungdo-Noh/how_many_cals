@@ -1,3 +1,6 @@
+// File description: Header for Windows runner helper functions. It declares utilities for string conversion,
+// console attachment, and command-line argument handling.
+
 #ifndef RUNNER_UTILS_H_
 #define RUNNER_UTILS_H_
 
